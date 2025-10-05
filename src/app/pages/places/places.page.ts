@@ -1,6 +1,8 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Router } from '@angular/router';
 import { AlertController } from '@ionic/angular';
+import { FirebaseService } from '../../services/firebase.service';
+import type { Unsubscribe } from '@firebase/firestore';
 
 
 interface PlaceCard {
@@ -38,7 +40,9 @@ export class PlacesPage implements OnInit, OnDestroy {
     this.isPatientMode = !!e?.detail;
   };
 
-  constructor(private router: Router, private alertCtrl: AlertController) {}
+  private flashcardsUnsub?: Unsubscribe;
+
+  constructor(private router: Router, private alertCtrl: AlertController, private firebaseService: FirebaseService) {}
 
 
   ngOnInit() {
@@ -49,8 +53,8 @@ export class PlacesPage implements OnInit, OnDestroy {
     // React to Patient Mode changes from Home
     window.addEventListener('patientMode-changed', this.modeListener);
 
-    // Realtime insert listener for built-in Places
-    window.addEventListener('flashcard-added', this.onFlashcardAdded as any);
+    // Cross-device realtime: subscribe to flashcards and filter Places
+    this.attachFlashcardsSubscription();
   }
 
   ionViewWillEnter() {
@@ -68,7 +72,7 @@ export class PlacesPage implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     window.removeEventListener('patientMode-changed', this.modeListener);
-    window.removeEventListener('flashcard-added', this.onFlashcardAdded as any);
+    try { this.flashcardsUnsub?.(); } catch {}
     this.stopAudio();
     this.persistSessionHistory();
   }
@@ -93,23 +97,7 @@ export class PlacesPage implements OnInit, OnDestroy {
     localStorage.setItem(this.storageKey(), JSON.stringify(cards));
   }
 
-  private onFlashcardAdded = (e: CustomEvent) => {
-    const detail: any = (e as any).detail;
-    if (!detail || detail.kind !== 'builtin' || detail.category !== 'places') return;
-
-    const list = this.getCards();
-    const card = {
-      id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2,8)}`,
-      label: detail.card?.label,
-      image: detail.card?.image,
-      audio: detail.card?.audio || undefined,
-      duration: Number(detail.card?.duration || 0)
-    } as PlaceCard;
-    list.push(card);
-    this.saveCards(list);
-    this.placeCards = list;
-    if (!this.currentCard) this.setCard(0);
-  }
+  // legacy handler removed; Firebase subscription is the single source now
 
   // ===== Card navigation =====
   setCard(index: number) {
@@ -283,6 +271,21 @@ export class PlacesPage implements OnInit, OnDestroy {
         skippedCardIds: this.skippedCardIds
       });
       localStorage.setItem(key, JSON.stringify(history));
+    } catch {}
+  }
+
+  private attachFlashcardsSubscription() {
+    try {
+      this.flashcardsUnsub?.();
+      this.flashcardsUnsub = this.firebaseService.subscribeToFlashcards((all) => {
+        const places = (all || []).filter((c: any) => (c?.category || '').toLowerCase() === 'places');
+        const seen = new Set<string>();
+        const mapped = places
+          .map((c: any) => ({ id: c.id, label: c.label, image: c.src || c.image, audio: c.audio || undefined, duration: Number(c.duration || 0) }))
+          .filter((c: any) => { const key = `${(c.label||'').toLowerCase()}::${c.image||''}`; if (seen.has(key)) return false; seen.add(key); return true; });
+        this.placeCards = mapped;
+        if (this.placeCards.length > 0 && !this.currentCard) this.setCard(0);
+      });
     } catch {}
   }
 }

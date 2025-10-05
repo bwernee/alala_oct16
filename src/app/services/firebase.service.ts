@@ -173,7 +173,7 @@ export class FirebaseService {
    * Create a flashcard under users/{uid}/flashcards and auto-create activity entries.
    * Only allowed for caregivers/standard (not patient mode).
    */
-  async createFlashcard(card: Omit<UserCard, 'id' | 'userId' | 'createdAt'> & { type: 'photo' | 'video' | 'manual' }): Promise<string> {
+  async createFlashcard(card: Omit<UserCard, 'id' | 'userId' | 'createdAt'> & { type: 'photo' | 'video' | 'manual'; category?: 'people' | 'places' | 'objects' }): Promise<string> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('User not authenticated');
 
@@ -192,6 +192,12 @@ export class FirebaseService {
     });
 
     await setDoc(doc(this.firestore, 'users', user.uid, 'flashcards', cardId), data);
+
+    // Mirror under users/{uid}/userFlashcards/{category}/{flashcardId} for structured access
+    const category = (card as any).category as string | undefined;
+    if (category && ['people','places','objects'].includes(category)) {
+      await setDoc(doc(this.firestore, 'users', user.uid, 'userFlashcards', category, cardId), data);
+    }
 
     // Auto-create activity entries for games referencing this card
     const activities = [
@@ -224,6 +230,116 @@ export class FirebaseService {
       const list = snap.docs.map(d => d.data());
       onChange(list);
     });
+  }
+
+  /** Subscribe to structured game flashcards across People/Places/Objects */
+  subscribeToGameFlashcards(onChange: (cards: Array<{ id: string; label: string; image: string; category: string; createdAt?: number }>) => void): Unsubscribe {
+    let uid = this.getCurrentUser()?.uid || localStorage.getItem('userId') || '';
+    if (!uid) {
+      console.warn('subscribeToGameFlashcards: no UID available yet; will no-op.');
+      return () => {};
+    }
+    // Best-effort one-time mirror to structured path for existing users
+    this.mirrorFlashcardsToStructured(uid).catch((e) => console.warn('mirrorFlashcardsToStructured error:', e));
+    const cats: Array<'people' | 'places' | 'objects'> = ['people','places','objects'];
+    const unsubs: Unsubscribe[] = [];
+    let latest: Record<string, any> = {};
+    const emit = () => {
+      const merged = Object.values(latest)
+        .flat()
+        .map((d: any) => ({ id: d.id, label: d.label, image: d.src || d.image, category: (d.category || '').toString(), createdAt: d.createdAt }))
+        .filter((c: any) => !!c.label && !!c.image);
+      // de-dup by label+image+category
+      const seen = new Set<string>();
+      const unique = merged.filter((c: any) => { const k = `${c.category}::${c.label.toLowerCase()}::${c.image}`; if (seen.has(k)) return false; seen.add(k); return true; });
+      // newest first
+      unique.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      console.log('subscribeToGameFlashcards merged unique count:', unique.length);
+      try { localStorage.setItem('cachedGameFlashcards', JSON.stringify(unique)); } catch {}
+      onChange(unique as any);
+    };
+    for (const cat of cats) {
+      const path1 = `users/${uid}/userFlashcards/${cat}`;
+      console.log('Subscribing to:', path1);
+      const qStructured = query(collection(this.firestore, 'users', uid, 'userFlashcards', cat), orderBy('createdAt', 'desc'));
+      const u1 = onSnapshot(qStructured, (snap) => {
+        const arr = snap.docs.map(d => d.data());
+        console.log(`[${cat}] received from ${path1}:`, arr.length);
+        latest[`structured_${cat}`] = arr;
+        emit();
+      });
+      unsubs.push(u1);
+
+      const path2 = `users/${uid}/flashcards (filter by category=${cat})`;
+      console.log('Subscribing to:', path2);
+      const qFlat = query(collection(this.firestore, 'users', uid, 'flashcards'), where('category', '==', cat), orderBy('createdAt', 'desc'));
+      const u2 = onSnapshot(qFlat, (snap) => {
+        const arr = snap.docs.map(d => d.data());
+        console.log(`[${cat}] received from flat flashcards:`, arr.length);
+        latest[`flat_${cat}`] = arr;
+        emit();
+      });
+      unsubs.push(u2);
+    }
+    return () => { unsubs.forEach(u => { try { u(); } catch {} }); };
+  }
+
+  /** One-time fetch of game flashcards from structured and flat paths */
+  async getGameFlashcardsOnce(): Promise<Array<{ id: string; label: string; image: string; category: string; createdAt?: number }>> {
+    const uid = this.getCurrentUser()?.uid || localStorage.getItem('userId') || '';
+    if (!uid) return [];
+    const out: any[] = [];
+    const cats: Array<'people' | 'places' | 'objects'> = ['people','places','objects'];
+    for (const cat of cats) {
+      try {
+        const structured = await getDocs(query(collection(this.firestore, 'users', uid, 'userFlashcards', cat), orderBy('createdAt', 'desc')));
+        structured.docs.forEach(d => out.push({ ...(d.data() as any), category: cat }));
+      } catch {}
+      try {
+        const flat = await getDocs(query(collection(this.firestore, 'users', uid, 'flashcards'), where('category', '==', cat), orderBy('createdAt', 'desc')));
+        flat.docs.forEach(d => out.push(d.data() as any));
+      } catch {}
+    }
+    const mapped = out
+      .map((d: any) => ({ id: d.id, label: d.label, image: d.src || d.image, category: (d.category || '').toString(), createdAt: d.createdAt }))
+      .filter((c: any) => !!c.label && !!c.image);
+    const seen = new Set<string>();
+    const unique = mapped.filter((c: any) => { const k = `${c.category}::${c.label.toLowerCase()}::${c.image}`; if (seen.has(k)) return false; seen.add(k); return true; });
+    unique.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    if (unique.length === 0) {
+      // offline/cached fallback
+      try {
+        const cached = localStorage.getItem('cachedGameFlashcards');
+        if (cached) return JSON.parse(cached);
+      } catch {}
+    }
+    return unique as any;
+  }
+
+  getCachedGameFlashcards(): Array<{ id: string; label: string; image: string; category: string; createdAt?: number }> {
+    try {
+      const raw = localStorage.getItem('cachedGameFlashcards');
+      return raw ? JSON.parse(raw) : [];
+    } catch { return []; }
+  }
+
+  /** Ensure any existing flat flashcards are mirrored into users/{uid}/userFlashcards/{cat}/{id} */
+  private async mirrorFlashcardsToStructured(uid: string): Promise<void> {
+    try {
+      const flat = await getDocs(query(collection(this.firestore, 'users', uid, 'flashcards')));
+      let written = 0;
+      for (const d of flat.docs) {
+        const data: any = d.data();
+        const cat = (data?.category || '').toString().toLowerCase();
+        if (!['people','places','objects'].includes(cat)) continue;
+        const dest = doc(this.firestore, 'users', uid, 'userFlashcards', cat, data.id || d.id);
+        await setDoc(dest, this.sanitizeForFirestore({ ...data, category: cat }), { merge: true });
+        written++;
+      }
+      if (written > 0) console.log('mirrorFlashcardsToStructured wrote:', written);
+    } catch (e) {
+      console.warn('mirrorFlashcardsToStructured failed', e);
+    }
   }
 
   /**
@@ -434,11 +550,31 @@ export class FirebaseService {
     await updateDoc(doc(this.firestore, 'users', user.uid, 'flashcards', cardId), this.sanitizeForFirestore(updates));
   }
 
-  /** Delete a flashcard under users/{uid}/flashcards/{cardId} */
+  /** Delete a flashcard and cascade-remove related activity/progress docs */
   async deleteFlashcard(cardId: string): Promise<void> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('User not authenticated');
-    await deleteDoc(doc(this.firestore, 'users', user.uid, 'flashcards', cardId));
+
+    const batch = writeBatch(this.firestore);
+
+    // Delete the flashcard itself
+    batch.delete(doc(this.firestore, 'users', user.uid, 'flashcards', cardId));
+
+    // Delete any activities referencing this card (and their progress subcollections)
+    const actsQ = query(collection(this.firestore, 'users', user.uid, 'activities'), where('cardId', '==', cardId));
+    const actsSnap = await getDocs(actsQ);
+    for (const a of actsSnap.docs) {
+      // Delete progress subcollection entries
+      const progSnap = await getDocs(collection(this.firestore, 'users', user.uid, 'activities', a.id, 'progress'));
+      progSnap.docs.forEach(p => batch.delete(p.ref));
+      // Delete the activity doc
+      batch.delete(a.ref);
+    }
+
+    await batch.commit();
+
+    // Notify UI to refresh cross-views (same-device event)
+    try { window.dispatchEvent(new CustomEvent('flashcard-deleted', { detail: { cardId } })); } catch {}
   }
 
   async saveUserProgress(progressData: Partial<UserProgress>): Promise<void> {

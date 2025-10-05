@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Router } from '@angular/router';
 import { FirebaseService } from '../../services/firebase.service';
 import { ProgressPage } from '../progress/progress.page';
@@ -52,7 +52,7 @@ interface RawCustomCard {
   styleUrls: ['./category-match.page.scss'],
   standalone: false,
 })
-export class CategoryMatchPage implements OnInit {
+export class CategoryMatchPage implements OnInit, OnDestroy {
   // ===== Header (match Home) =====
   isPatientMode = false;
 
@@ -99,8 +99,11 @@ export class CategoryMatchPage implements OnInit {
 
   ngOnInit() {
     this.loadPatientModeFromStorage();
-    this.setupNewRun();
+    this.attachFirebaseFlashcards();
+    this.primeFromFirebaseOnce();
   }
+
+  ngOnDestroy(): void { try { this.gcUnsub?.(); } catch {} }
 
   // Ensure fresh state when re-entering after Exit
   ionViewWillEnter() {
@@ -132,10 +135,41 @@ export class CategoryMatchPage implements OnInit {
   }
 
   // --------- Data loading & normalization ---------
+  private gcUnsub?: any;
+  private firebaseCards: GameCard[] = [];
+  private attachFirebaseFlashcards() {
+    try {
+      this.gcUnsub?.();
+      this.gcUnsub = this.firebaseService.subscribeToGameFlashcards((cards) => {
+        console.log('CategoryMatch subscribeToGameFlashcards received:', (cards || []).length);
+        this.firebaseCards = cards as any;
+        // Always attempt to rebuild; fallback will include legacy/local keys if empty
+        this.loadAllCardsAndCategories();
+      });
+    } catch {}
+  }
+
+  private async primeFromFirebaseOnce() {
+    try {
+      const initial = await (this.firebaseService as any).getGameFlashcardsOnce?.();
+      if (Array.isArray(initial) && initial.length > 0) {
+        console.log('CategoryMatch initial fetch:', initial.length);
+        this.firebaseCards = initial as any;
+      } else {
+        const cached = (this.firebaseService as any).getCachedGameFlashcards?.() || [];
+        if (cached.length > 0) {
+          console.log('CategoryMatch cached fetch:', cached.length);
+          this.firebaseCards = cached as any;
+        }
+      }
+    } catch {}
+    this.setupNewRun();
+  }
+
   private loadAllCardsAndCategories() {
-    // Keep your legacy/local keys scan
-    const merged: GameCard[] = [];
-    const seen = new Set<string>();
+    // Prefer Firebase cards; fallback to legacy/local keys
+    let merged: GameCard[] = this.firebaseCards.slice();
+    const seen = new Set<string>(merged.map(c => `${c.label.toLowerCase()}::${c.image}::${c.category}`));
 
     const keysToScan = [
       // legacy/builtin-like keys

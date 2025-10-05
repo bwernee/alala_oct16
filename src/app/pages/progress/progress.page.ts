@@ -317,8 +317,8 @@ export class ProgressPage implements OnInit {
       // Create date range and map label formatting
       const dateRange = this.getChartDateRange(allSessions);
       const labels = dateRange.map(date => {
-        const d = new Date(date);
-        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          const d = new Date(date);
+          return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       });
 
       const datasets = cats.map(cat => {

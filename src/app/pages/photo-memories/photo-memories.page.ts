@@ -264,10 +264,23 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
   private attachFlashcardsSubscription() {
     try {
       this.detachFlashcardsSubscription();
-      this.flashcardsUnsub = this.firebaseService.subscribeToFlashcards(() => {
-        // When Firestore data changes, rebuild from storage + any mirrored data
+      this.flashcardsUnsub = this.firebaseService.subscribeToFlashcards((all) => {
+        // Build unified list directly from Firebase flashcards
+        const seen = new Set<string>();
+        const mapped: UnifiedCard[] = (all || []).map((fc: any, i: number) => {
+          const id = fc.id || `fc_${i}`;
+          const label = (fc.label || '').toString();
+          const image = (fc.src || fc.image || '').toString();
+          const audio = (fc.audio || undefined) as string | undefined;
+          const createdAt = typeof fc.createdAt === 'number' ? fc.createdAt : Date.now();
+          const origin: any = { kind: 'builtin', key: 'peopleCards' };
+          return { id, label, image, audio, category: (fc.category || 'custom') as any, createdAt, origin } as UnifiedCard;
+        }).filter(c => !!c.image && !!c.label)
+        .filter(c => { const key = `${c.label.toLowerCase()}::${c.image}`; if (seen.has(key)) return false; seen.add(key); return true; });
+
         const prev = this.currentCard?.id;
-        this.loadAll();
+        this.cards = mapped.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        if (this.cards.length === 0) { this.idx = -1; this.stopAudio(); this.cdr.detectChanges(); return; }
         const keep = prev ? this.cards.findIndex(c => c.id === prev) : -1;
         this.idx = keep >= 0 ? keep : Math.min(Math.max(this.idx, 0), this.cards.length - 1);
         this.cdr.detectChanges();
@@ -366,31 +379,8 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
     if (!card) return;
 
     try {
-      if (card.origin.kind === 'builtin') {
-        // Remove from people/places/objects
-        const raw = localStorage.getItem(card.origin.key);
-        if (raw) {
-          const arr = JSON.parse(raw) as RawCard[];
-          const i = arr.findIndex(x =>
-            (x.id && x.id === card.id) ||
-            ((x.label || x.name) === card.label &&
-             (x.image || x.photo || x.photoUrl || x.imagePath) === card.image)
-          );
-          if (i >= 0) {
-            arr.splice(i, 1);
-            localStorage.setItem(card.origin.key, JSON.stringify(arr));
-          }
-        }
-      } else {
-        // Remove from a custom category list
-        const customId = card.origin.customId;
-        const list = this.readCustomCards(customId);
-        const idx = list.findIndex(x => x.id === card.id);
-        if (idx >= 0) {
-          list.splice(idx, 1);
-          this.saveCustomCards(customId, list);
-        }
-      }
+      // Prefer Firebase deletion using flashcard document id
+      try { await (this as any).firebaseService?.deleteFlashcard(card.id); } catch {}
 
       // Update in-memory list/index
       this.cards.splice(this.idx, 1);
@@ -440,31 +430,8 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
 
   private async performDeleteCard(card: UnifiedCard) {
     try {
-      if (card.origin.kind === 'builtin') {
-        // Remove from people/places/objects
-        const raw = localStorage.getItem(card.origin.key);
-        if (raw) {
-          const arr = JSON.parse(raw) as RawCard[];
-          const i = arr.findIndex(x =>
-            (x.id && x.id === card.id) ||
-            ((x.label || x.name) === card.label &&
-             (x.image || x.photo || x.photoUrl || x.imagePath) === card.image)
-          );
-          if (i >= 0) {
-            arr.splice(i, 1);
-            localStorage.setItem(card.origin.key, JSON.stringify(arr));
-          }
-        }
-      } else {
-        // Remove from a custom category list
-        const customId = card.origin.customId;
-        const list = this.readCustomCards(customId);
-        const idx = list.findIndex(x => x.id === card.id);
-        if (idx >= 0) {
-          list.splice(idx, 1);
-          this.saveCustomCards(customId, list);
-        }
-      }
+      // Prefer Firebase deletion using flashcard document id
+      try { await (this as any).firebaseService?.deleteFlashcard(card.id); } catch {}
 
       // Update in-memory list
       const cardIndex = this.cards.findIndex(c => c.id === card.id);

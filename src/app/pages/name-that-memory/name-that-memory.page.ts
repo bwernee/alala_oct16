@@ -106,6 +106,9 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
     'Calliope','Evander','Brielle','Lucian','Marisol'
   ];
 
+  private flashcardsUnsub?: any;
+  private firebaseCards: GameCard[] = [];
+
   constructor(private router: Router, private firebaseService: FirebaseService) {}
 
   /* ===== Lifecycle ===== */
@@ -113,6 +116,8 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
     this.loadPatientModeFromStorage();
     this.userCategories = this.getAllUserCategories();
     this.computeCounts();
+    this.attachFirebaseFlashcards();
+    this.primeFromFirebaseOnce();
     this.openCategoryPicker(); // force a category choice before playing
   }
 
@@ -124,6 +129,7 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.stopCategoriesWatcher();
+    try { this.flashcardsUnsub?.(); } catch {}
   }
 
   /* ===== Header helpers ===== */
@@ -234,9 +240,11 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
   }
 
   private loadCardsByFilter(filter: Selection): GameCard[] {
-    const people = this.readCardsWithFallbacks('people');
-    const places = this.readCardsWithFallbacks('places');
-    const objects = this.readCardsWithFallbacks('objects');
+    // Prefer Firebase cards, fallback to legacy local keys
+    const byCat = (cat: 'people' | 'places' | 'objects') => this.firebaseCards.filter(c => c.category === cat);
+    const people = byCat('people').length > 0 ? byCat('people') : this.readCardsWithFallbacks('people');
+    const places = byCat('places').length > 0 ? byCat('places') : this.readCardsWithFallbacks('places');
+    const objects = byCat('objects').length > 0 ? byCat('objects') : this.readCardsWithFallbacks('objects');
 
     if (filter.type === 'builtin') {
       const cat = filter.value;
@@ -264,6 +272,51 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
     }
 
     return [];
+  }
+
+  private attachFirebaseFlashcards() {
+    try {
+      this.flashcardsUnsub?.();
+      // Use the structured game flashcards (People/Places/Objects) for immediate game availability
+      this.flashcardsUnsub = (this.firebaseService as any).subscribeToGameFlashcards?.((cards: any[]) => {
+        console.log('NameThatMemory subscribeToGameFlashcards received:', (cards || []).length);
+        const seen = new Set<string>();
+        this.firebaseCards = (cards || [])
+          .map((c: any) => ({
+            id: c.id,
+            label: (c.label || '').toString().trim(),
+            image: (c.image || '').toString().trim(),
+            category: (c.category || '').toString().trim().toLowerCase() as Category
+          }))
+          .filter(c => !!c.label && !!c.image)
+          .filter(c => { const k = `${c.category}::${c.label.toLowerCase()}::${c.image}`; if (seen.has(k)) return false; seen.add(k); return true; });
+
+        // Always refresh the run to include cards immediately (fallback logic handles empty)
+        if (this.selectedFilter) this.setupNewRun();
+      });
+    } catch {}
+  }
+
+  private async primeFromFirebaseOnce() {
+    try {
+      const initial = await (this.firebaseService as any).getGameFlashcardsOnce?.();
+      if (Array.isArray(initial) && initial.length > 0) {
+        console.log('NameThatMemory initial fetch:', initial.length);
+        this.firebaseCards = (initial as any).map((c: any) => ({
+          id: c.id,
+          label: c.label,
+          image: c.image,
+          category: (c.category || '').toString().trim().toLowerCase() as Category
+        }));
+      } else {
+        // offline/cached fallback
+        const cached = (this.firebaseService as any).getCachedGameFlashcards?.() || [];
+        if (cached.length > 0) {
+          console.log('NameThatMemory cached fetch:', cached.length);
+          this.firebaseCards = cached.map((c: any) => ({ id: c.id, label: c.label, image: c.image, category: (c.category || '').toString().trim().toLowerCase() as Category }));
+        }
+      }
+    } catch {}
   }
 
   /* --------- Data loading & normalization --------- */

@@ -2,6 +2,7 @@ import { Component, OnInit, ViewChild, ElementRef } from '@angular/core';
 import { Router } from '@angular/router';
 import * as QRCode from 'qrcode';
 import { ActionSheetController, AlertController, ToastController } from '@ionic/angular';
+import { FirebaseService } from '../../services/firebase.service';
 
 @Component({
   selector: 'app-settings',
@@ -58,15 +59,37 @@ export class SettingsPage implements OnInit {
     private router: Router,
     private alertCtrl: AlertController,
     private toastCtrl: ToastController,
-    private actionSheetCtrl: ActionSheetController
+    private actionSheetCtrl: ActionSheetController,
+    private firebaseService: FirebaseService
   ) {}
 
   ngOnInit() {
-    this.loadUserData();
-    this.ensureSecurityCode();     // ← make/restore alphanumeric code (no words)
+    this.loadUserDataFromFirebase();
     this.loadPinState();
-    this.generateQRData();
     this.loadTrustedContacts();
+  }
+
+  async loadUserDataFromFirebase() {
+    try {
+      const user = this.firebaseService.getCurrentUser();
+      if (user) {
+        const data = await this.firebaseService.getUserData(user.uid);
+        this.userData = data || {};
+        if (this.userData?.securityCode) {
+          this.securityCode = String(this.userData.securityCode);
+        }
+        await this.generateQRData();
+        return;
+      }
+    } catch {}
+    // fallback to legacy local
+    this.loadUserData();
+    if (this.userData?.securityCode) {
+      this.securityCode = String(this.userData.securityCode);
+    } else {
+      this.ensureSecurityCode();
+    }
+    this.generateQRData();
   }
 
   /* ---------- Profile data ---------- */
@@ -108,7 +131,7 @@ export class SettingsPage implements OnInit {
       return;
     }
 
-    // Generate a fresh code that is unique on this device
+    // If not present in Firebase/local, retain legacy behavior
     let code = '';
     const used = this._getUsedCodes();
     do {

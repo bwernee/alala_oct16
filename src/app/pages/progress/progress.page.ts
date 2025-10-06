@@ -690,35 +690,72 @@ if (this.selectedPeriod === 'month') {
     }
   }
 
-  getDateRange() {
-    const now = new Date();
-    let start: Date, end: Date;
-    switch (this.selectedPeriod) {
-      case 'today':
-        // last 7 days, show daily detail
-        start = new Date(now); start.setDate(start.getDate() - 6); start.setHours(0,0,0,0);
-        end = new Date(now); end.setHours(23,59,59,999);
-        break;
-      case 'week':
-        // last 4 weeks (28 days)
-        start = new Date(now); start.setDate(start.getDate() - (7 * 4) + 1); start.setHours(0,0,0,0);
-        end = new Date(now); end.setHours(23,59,59,999);
-        break;
-      case 'month':
-        // last 4 months (approx 120 days) - use month arithmetic for safety
-        const startMonth = new Date(now.getFullYear(), now.getMonth() - 3, 1);
-        start = new Date(startMonth); start.setHours(0,0,0,0);
-        end = new Date(now); end.setHours(23,59,59,999);
-        break;
-      case 'custom':
-        start = new Date(this.customStartDate); end = new Date(this.customEndDate); break;
-      default:
-        // Fallback to last 7 days
-        start = new Date(now); start.setDate(start.getDate() - 6); start.setHours(0,0,0,0);
-        end = new Date(now); end.setHours(23,59,59,999);
-    }
-    return { start, end };
+  private getDateRangeFromSessions(sessions: any[]) {
+  const now = new Date();
+  const buckets: Array<{ key: string; label: string; start: Date; end: Date }> = [];
+
+  // TODAY - only today
+  if (this.selectedPeriod === 'today') {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date();
+    end.setHours(23, 59, 59, 999);
+    const label = start.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    buckets.push({ key: start.toISOString().split('T')[0], label, start, end });
+    return buckets;
   }
+
+  // WEEK - each week label = first day of that week with sessions
+  if (this.selectedPeriod === 'week') {
+    const firstSession = sessions
+      .map(s => new Date(s.timestamp || s.createdAt || 0))
+      .sort((a, b) => a.getTime() - b.getTime())[0] || now;
+
+    let cursor = new Date(firstSession);
+    cursor.setHours(0, 0, 0, 0);
+
+    while (cursor <= now) {
+      const start = new Date(cursor);
+      const end = new Date(start.getTime() + 7 * 24 * 3600 * 1000 - 1);
+      const label = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const key = `${start.toISOString().split('T')[0]}_${end.toISOString().split('T')[0]}`;
+      buckets.push({ key, label, start, end });
+      cursor.setDate(cursor.getDate() + 7);
+    }
+    return buckets;
+  }
+
+  // MONTH - label = month name of sessions
+  if (this.selectedPeriod === 'month') {
+    const monthsMap: Record<string, { start: Date; end: Date }> = {};
+    sessions.forEach(s => {
+      const d = new Date(s.timestamp || s.createdAt || 0);
+      const key = `${d.getFullYear()}-${d.getMonth()}`;
+      if (!monthsMap[key]) {
+        const start = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0);
+        const end = new Date(d.getFullYear(), d.getMonth() + 1, 1, 0, 0, 0, 0);
+        end.setMilliseconds(end.getMilliseconds() - 1);
+        monthsMap[key] = { start, end };
+      }
+    });
+    for (const [key, range] of Object.entries(monthsMap)) {
+      const label = range.start.toLocaleDateString('en-US', { month: 'short' });
+      buckets.push({ key, label, start: range.start, end: range.end });
+    }
+    return buckets.sort((a, b) => a.start.getTime() - b.start.getTime());
+  }
+
+  // CUSTOM/YEAR - use selected dates
+  if (this.selectedPeriod === 'custom' || this.selectedPeriod === 'year') {
+    const start = this.customStartDate ? new Date(this.customStartDate) : new Date(now.getFullYear(), 0, 1);
+    const end = this.customEndDate ? new Date(this.customEndDate) : now;
+    buckets.push({ key: 'custom', label: `${start.toLocaleDateString()} - ${end.toLocaleDateString()}`, start, end });
+    return buckets;
+  }
+
+  return [];
+}
+
 
   /**
    * getGameSessionData: tries Firebase first, fallback to cached/local.
@@ -750,13 +787,19 @@ if (this.selectedPeriod === 'month') {
   }
 
   filterSessionsByPeriod(sessions: any[]) {
-    const { start, end } = this.getDateRange();
-    return sessions.filter(session => {
-      const ts = session.timestamp || session.createdAt || 0;
-      const sessionDate = new Date(ts);
-      return sessionDate >= start && sessionDate <= end;
-    });
-  }
+  const dateBuckets = this.getDateRangeFromSessions(sessions); // pass sessions!
+  if (!dateBuckets || dateBuckets.length === 0) return [];
+
+  const start = dateBuckets[0].start;
+  const end   = dateBuckets[dateBuckets.length - 1].end;
+
+  return sessions.filter(session => {
+    const ts = session.timestamp || session.createdAt || 0;
+    const sessionDate = new Date(ts);
+    return sessionDate >= start && sessionDate <= end;
+  });
+}
+
 
   onPeriodChange() {
     // Recalculate stats and chart for new period

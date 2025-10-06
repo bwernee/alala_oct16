@@ -105,13 +105,6 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
     this.loadPatientModeFromStorage();
     this.attachFirebaseFlashcards();
     this.primeFromFirebaseOnce();
-    
-    // Listen for user login events to refresh data
-    window.addEventListener('user-logged-in', (e: any) => {
-      console.log('Category Match: User logged in event received', e.detail);
-      this.attachFirebaseFlashcards();
-      this.primeFromFirebaseOnce();
-    });
   }
 
   ngOnDestroy(): void { try { this.gcUnsub?.(); } catch {} }

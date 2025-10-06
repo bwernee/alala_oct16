@@ -50,10 +50,10 @@ export class ProgressPage implements OnInit {
     if (this.chartLoaded) {
       await this.createChart();
     }
-    
+
     // Subscribe to real-time game sessions for live updates
     this.subscribeToGameSessions();
-    
+
     // Listen for user login events to refresh data
     window.addEventListener('user-logged-in', (e: any) => {
       console.log('Progress page: User logged in event received', e.detail);
@@ -68,7 +68,6 @@ export class ProgressPage implements OnInit {
 
   async loadChartJS() {
     try {
-      // Check if Chart.js is already loaded
       if ((window as any).Chart) {
         this.chartLoaded = true;
         console.log('📈 Chart.js already loaded');
@@ -92,64 +91,54 @@ export class ProgressPage implements OnInit {
     }
   }
 
+  /**
+   * Load progress data (attempt Firebase first, but always set
+   * connection flag based on whether Firebase read succeeded).
+   */
   async loadProgressData() {
     try {
       console.log('📊 Loading progress data...');
       this.isLoading = true;
-      
-      // Always try Firebase first
+
+      // Prefer Firebase. Try to get sessions; if call succeeds we treat Firebase as connected,
+      // even if it returns zero sessions (that means user has no sessions yet).
+      let sessions: any[] = [];
       try {
-        console.log('📊 Loading from Firebase...');
-        const sessions = await this.firebaseService.getUserGameSessions();
-        console.log(`📊 Found ${sessions.length} Firebase sessions`);
-        
-        if (sessions.length > 0) {
-          this.calculateOverallStats(sessions);
-          this.calculateCategoryStats(sessions);
-          this.loadRecentSessions(sessions);
-          this.dataSource = 'Firebase';
-          this.isFirebaseConnected = true;
-          
-          // Cache for offline support
-          this.firebaseService.cacheData('gameSessions', sessions);
-          
-          this.isLoading = false;
-          return;
-        }
-      } catch (firebaseError) {
-        console.log('📊 Firebase not available, trying cached data...');
+        sessions = await this.firebaseService.getUserGameSessions();
+        this.isFirebaseConnected = true;
+        this.dataSource = 'Firebase';
+        console.log(`📊 Fetched ${sessions.length} sessions from Firebase`);
+      } catch (fbErr) {
+        console.warn('📊 Firebase fetch failed, falling back to cached/local data', fbErr);
         this.isFirebaseConnected = false;
-      }
-      
-      // Fallback to cached data (offline-first support)
-      console.log('📊 Loading from cached data...');
-      const cachedSessions = this.firebaseService.getCachedData('gameSessions', []);
-      if (cachedSessions.length > 0) {
-        console.log(`📊 Found ${cachedSessions.length} cached sessions`);
-        
-        this.calculateOverallStats(cachedSessions);
-        this.calculateCategoryStats(cachedSessions);
-        this.loadRecentSessions(cachedSessions);
-        this.dataSource = 'Cached Data';
-      } else {
-        // Final fallback to localStorage (scoped per-user to avoid leakage)
-        console.log('📊 Loading from localStorage...');
-        const uid = localStorage.getItem('userId');
-        const localData = uid ? localStorage.getItem(`gameSessions:${uid}`) : null;
-        if (localData) {
-          const sessions = JSON.parse(localData);
-          console.log(`📊 Found ${sessions.length} localStorage sessions`);
-          
-          this.calculateOverallStats(sessions);
-          this.calculateCategoryStats(sessions);
-          this.loadRecentSessions(sessions);
-          this.dataSource = 'Local Storage';
+        // fallback to cached data
+        sessions = this.firebaseService.getCachedData('gameSessions', []);
+        if (!sessions || sessions.length === 0) {
+          // last fallback: user-scoped localStorage key
+          const uid = localStorage.getItem('userId');
+          const localKey = uid ? `gameSessions:${uid}` : 'gameSessions';
+          const raw = localStorage.getItem(localKey) || localStorage.getItem('gameSessions') || '[]';
+          try { sessions = JSON.parse(raw); } catch { sessions = []; }
+          this.dataSource = sessions && sessions.length > 0 ? 'Local Storage' : 'No Data';
         } else {
-          console.log('📊 No progress data found - user needs to play games first');
-          this.dataSource = 'No Data';
+          this.dataSource = 'Cached Data';
         }
+        console.log(`📊 Using ${this.dataSource} (${sessions.length})`);
       }
-      
+
+      // compute stats & chart
+      if (sessions && sessions.length > 0) {
+        this.calculateOverallStats(sessions);
+        this.calculateCategoryStats(sessions);
+        this.loadRecentSessions(sessions);
+        this.firebaseService.cacheData('gameSessions', sessions);
+      } else {
+        // zeroed out if empty
+        this.overallStats = { accuracy: 0, avgTimePerCard: 0, totalCards: 0, skippedCards: 0 };
+        this.categoryStats.forEach(c => { c.accuracy = 0; c.cardsPlayed = 0; c.avgTime = 0; });
+        this.recentSessions = [];
+      }
+
       this.isLoading = false;
     } catch (error) {
       console.error('Error loading progress data:', error);
@@ -169,20 +158,19 @@ export class ProgressPage implements OnInit {
       return;
     }
 
-    const totalQuestions = sessions.reduce((sum, s) => sum + s.totalQuestions, 0);
-    const totalCorrect = sessions.reduce((sum, s) => sum + s.correctAnswers, 0);
-    const totalTime = sessions.reduce((sum, s) => sum + s.totalTime, 0);
-    const totalSkipped = sessions.reduce((sum, s) => sum + s.skipped, 0);
+    const totalQuestions = sessions.reduce((sum, s) => sum + (s.totalQuestions || 0), 0);
+    const totalCorrect = sessions.reduce((sum, s) => sum + (s.correctAnswers || 0), 0);
+    const totalTime = sessions.reduce((sum, s) => sum + (s.totalTime || 0), 0);
+    const totalSkipped = sessions.reduce((sum, s) => sum + (s.skipped || 0), 0);
 
     this.overallStats = {
-      accuracy: Math.round((totalCorrect / totalQuestions) * 100) || 0,
-      avgTimePerCard: Math.round(totalTime / totalQuestions) || 0,
+      accuracy: totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0,
+      avgTimePerCard: totalQuestions > 0 ? Math.round(totalTime / totalQuestions) : 0,
       totalCards: totalQuestions,
       skippedCards: totalSkipped
     };
 
     console.log(`📊 Overall Stats: ${totalCorrect}/${totalQuestions} = ${this.overallStats.accuracy}%`);
-    console.log(`📊 Sessions used for overall:`, sessions.length);
   }
 
   calculateCategoryStats(sessions: any[]) {
@@ -211,10 +199,10 @@ export class ProgressPage implements OnInit {
     };
 
     const norm = (s: any) => (s.category || '').toLowerCase();
-    const peopleSessions  = sessions.filter(s => norm(s) === 'people'  || norm(s) === 'name-that-memory-people');
+    const peopleSessions  = sessions.filter(s => norm(s) === 'people'  || norm(s) === 'name-that-memory-people' || norm(s).includes('name-that-memory'));
     const placesSessions  = sessions.filter(s => norm(s) === 'places'  || norm(s) === 'name-that-memory-places');
     const objectsSessions = sessions.filter(s => norm(s) === 'objects' || norm(s) === 'name-that-memory-objects');
-    const cmSessions      = sessions.filter(s => norm(s) === 'category-match');
+    const cmSessions      = sessions.filter(s => norm(s) === 'category-match' || norm(s) === 'categorymatch' || norm(s) === 'category-match');
 
     accumulate('People', peopleSessions);
     accumulate('Places', placesSessions);
@@ -224,42 +212,32 @@ export class ProgressPage implements OnInit {
 
   loadRecentSessions(sessions: any[]) {
     if (sessions.length === 0) {
-      console.log('📊 No quiz sessions found - user needs to take quizzes first');
       this.recentSessions = [];
       return;
     }
 
     this.recentSessions = sessions
-      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice() // copy
+      .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0))
       .slice(0, 5)
       .map(session => ({
-        date: new Date(session.timestamp),
+        date: new Date(session.timestamp || session.createdAt || Date.now()),
         category: this.formatCategoryName(session.category),
-        accuracy: Math.round((session.correctAnswers / session.totalQuestions) * 100),
+        accuracy: Math.round(((session.correctAnswers || 0) / (session.totalQuestions || 1)) * 100),
         correctAnswers: session.correctAnswers,
         totalQuestions: session.totalQuestions,
-        duration: Math.round(session.totalTime / 60),
-        skipped: session.skipped
+        duration: Math.round((session.totalTime || 0) / 60),
+        skipped: session.skipped || 0
       }));
-
-    console.log(`📊 Loaded ${this.recentSessions.length} recent sessions`);
   }
 
   private formatCategoryName(category: string): string {
     if (!category) return 'Unknown';
-
-    // Handle special cases
-    if (category.toLowerCase() === 'category-match') {
-      return 'Category Match';
-    }
-
-    // Handle hyphenated names
-    return category
-      .split('-')
-      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(' ');
+    if (category.toLowerCase() === 'category-match') return 'Category Match';
+    return category.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
   }
 
+  /** Create the Chart.js chart using computed chart data */
   async createChart() {
     if (!this.accuracyChart || !this.chartLoaded || !(window as any).Chart) {
       console.log('Chart creation skipped - missing requirements');
@@ -270,7 +248,6 @@ export class ProgressPage implements OnInit {
       const ctx = this.accuracyChart.nativeElement.getContext('2d');
       const chartData = await this.getChartData();
 
-      // Destroy existing chart if it exists
       if (this.chart) {
         this.chart.destroy();
       }
@@ -285,7 +262,15 @@ export class ProgressPage implements OnInit {
             legend: {
               display: true,
               position: 'bottom'
+            },
+            tooltip: {
+              mode: 'index',
+              intersect: false
             }
+          },
+          interaction: {
+            mode: 'index',
+            intersect: false
           },
           scales: {
             y: {
@@ -300,82 +285,110 @@ export class ProgressPage implements OnInit {
           },
           elements: {
             line: {
-              tension: 0.4
+              tension: 0.3,
+              borderWidth: 2
+            },
+            point: {
+              radius: 3
             }
           }
         }
       });
-      
+
       console.log('📈 Chart created successfully');
     } catch (error) {
       console.error('Error creating chart:', error);
     }
   }
 
+  /**
+   * Get chart data for current period using Firebase (preferred) or cached/local fallback.
+   * Produces labels array and 4 datasets (people, places, objects, category-match).
+   */
   async getChartData() {
     console.log(`📈 Getting chart data for period: ${this.selectedPeriod}`);
-    console.log(`📈 Data source: ${this.dataSource}`);
-    console.log(`📈 Firebase connected: ${this.isFirebaseConnected}`);      
-
     try {
-      // Get filtered sessions based on selected period
-      const allSessions = await this.getGameSessionData();
-      if (allSessions.length === 0) {
-        console.log('📈 No data for selected period');
-        this.hasDataForPeriod = false;
-        return {
-          labels: ['No Data'],
-          datasets: [
-            { label: 'People', data: [0], borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.2)' },
-            { label: 'Places', data: [0], borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.2)' },
-            { label: 'Objects', data: [0], borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.2)' },
-            { label: 'Category Match', data: [0], borderColor: '#ef4444', backgroundColor: 'rgba(239,68,68,0.2)' }
-          ]
-        };
+      // Fetch sessions (prefer Firebase)
+      let sessions: any[] = [];
+      try {
+        sessions = await this.firebaseService.getUserGameSessions();
+        this.isFirebaseConnected = true;
+        this.dataSource = 'Firebase';
+      } catch (fbErr) {
+        console.warn('📈 Firebase sessions fetch failed; using cached/local sessions', fbErr);
+        this.isFirebaseConnected = false;
+        sessions = this.firebaseService.getCachedData('gameSessions', []);
+        if ((!sessions || sessions.length === 0)) {
+          const uid = localStorage.getItem('userId');
+          const localKey = uid ? `gameSessions:${uid}` : 'gameSessions';
+          const raw = localStorage.getItem(localKey) || '[]';
+          try { sessions = JSON.parse(raw); } catch { sessions = []; }
+        }
       }
 
-      console.log(`📈 Found ${allSessions.length} sessions for chart`);
+      if (!sessions || sessions.length === 0) {
+        console.log('📈 No sessions available for chart');
+        this.hasDataForPeriod = false;
+        // return default empty chart structure with 4 series and single "No Data" label
+        const labels = ['No Data'];
+        const emptyDataset = (label: string, color: string) => ({
+          label,
+          data: [0],
+          borderColor: color,
+          backgroundColor: color + '33',
+          fill: false,
+          tension: 0.3
+        });
+        return {
+          labels,
+          datasets: [
+            emptyDataset('Name That Memory - People', '#3b82f6'),
+            emptyDataset('Name That Memory - Places', '#10b981'),
+            emptyDataset('Name That Memory - Objects', '#f59e0b'),
+            emptyDataset('Category Match', '#ef4444')
+          ]
+        } as any;
+      }
 
-      // Build per-category datasets with specific colors as requested
+      // Build labels (date buckets) based on selectedPeriod and available session dates
+      const dateRange = this.getChartDateRangeFromSessions(sessions);
+      const labels = dateRange.map(d => d.label);
+
+      // Group sessions into the same bucket keys
+      const grouped = this.groupSessionsIntoBuckets(sessions, dateRange);
+
+      // Category definitions for datasets
       const cats = [
-        { key: 'people', label: 'Name That Memory - People', color: '#3b82f6' }, // Color A - Blue
-        { key: 'places', label: 'Name That Memory - Places', color: '#10b981' }, // Color A - Green
-        { key: 'objects', label: 'Name That Memory - Objects', color: '#f59e0b' }, // Color A - Orange
-        { key: 'category-match', label: 'Category Match', color: '#ef4444' } // Color B - Red
+        { key: 'people', label: 'Name That Memory - People', color: '#3b82f6' },
+        { key: 'places', label: 'Name That Memory - Places', color: '#10b981' },
+        { key: 'objects', label: 'Name That Memory - Objects', color: '#f59e0b' },
+        { key: 'category-match', label: 'Category Match', color: '#ef4444' }
       ];
 
-      // Create date range and map label formatting
-      const dateRange = this.getChartDateRange(allSessions);
-      const labels = dateRange.map(date => {
-          const d = new Date(date);
-          return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      });
-
+      // For each category, build an array of accuracy values aligned with labels
       const datasets = cats.map(cat => {
-        const catSessions = allSessions.filter(s => ((s.category || '').toLowerCase()) === cat.key
-          || (cat.key !== 'category-match' && (s.category || '').toLowerCase() === `name-that-memory-${cat.key}`));
-        const grouped = this.groupSessionsByDate(catSessions);
-        const data = dateRange.map(date => {
-          const dayData = grouped[date] || [];
-          if (dayData.length === 0) return 0;
-          const totalCorrect = dayData.reduce((sum: number, session: any) => sum + (session.correctAnswers || 0), 0);
-          const totalQuestions = dayData.reduce((sum: number, session: any) => sum + (session.totalQuestions || 0), 0);
+        const data = dateRange.map(dr => {
+          const bucketKey = dr.key;
+          const bucketSessions: any[] = grouped[bucketKey] ? grouped[bucketKey].filter((s: any) => this.isSessionInCategory(s, cat.key)) : [];
+          if (!bucketSessions || bucketSessions.length === 0) return 0;
+          const totalCorrect = bucketSessions.reduce((sum, s) => sum + (s.correctAnswers || 0), 0);
+          const totalQuestions = bucketSessions.reduce((sum, s) => sum + (s.totalQuestions || 0), 0);
           return totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0;
         });
+
         return {
           label: cat.label,
           data,
           borderColor: cat.color,
-          backgroundColor: `${cat.color}33`, // translucent fill
+          backgroundColor: cat.color + '33',
           fill: false,
-          tension: 0.4
+          tension: 0.3
         } as any;
       });
 
-      const chartData = { labels, datasets };
-
-      console.log('📈 Chart data generated:', chartData);
       this.hasDataForPeriod = true;
+      const chartData = { labels, datasets };
+      console.log('📈 Chart data generated:', chartData);
       return chartData;
     } catch (error) {
       console.error('Error generating chart data:', error);
@@ -383,99 +396,148 @@ export class ProgressPage implements OnInit {
     }
   }
 
-  getChartDateRange(filteredSessions: any[]): string[] {
-    const { start, end } = this.getDateRange();
-    console.log(`📈 Date range for ${this.selectedPeriod}: ${start.toISOString()} to ${end.toISOString()}`);
-    
-    const dates: string[] = [];
-    const groupedData = this.groupSessionsByDate(filteredSessions);
-    
-    // Generate date labels based on period
+  // Decide whether a session belongs to a category key
+  private isSessionInCategory(session: any, catKey: string): boolean {
+    const c = (session.category || '').toString().toLowerCase();
+    if (catKey === 'category-match') {
+      return c === 'category-match' || c === 'categorymatch' || c.includes('category-match') || c.includes('categorymatch');
+    } else {
+      // Accept 'people', 'places', 'objects' or name-that-memory-*
+      return c === catKey || c === `name-that-memory-${catKey}` || c.includes(`name-that-memory`);
+    }
+  }
+
+  /**
+   * Build date range buckets based on the selectedPeriod and available sessions.
+   * Returns array of { key, label, dateStart, dateEnd }.
+   * - key: internal string used to group sessions
+   * - label: display label for chart x-axis
+   */
+  private getChartDateRangeFromSessions(sessions: any[]) {
+    const now = new Date();
+    const buckets: Array<{ key: string; label: string; start: Date; end: Date }> = [];
+
     if (this.selectedPeriod === 'today') {
       const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      dates.push(today.toISOString().split('T')[0]);
-    } else if (this.selectedPeriod === 'week') {
-      for (let i = 6; i >= 0; i--) {
-        const date = new Date();
-        date.setDate(date.getDate() - i);
-        date.setHours(0, 0, 0, 0);
-        dates.push(date.toISOString().split('T')[0]);
-      }
-    } else if (this.selectedPeriod === 'month') {
-      for (let i = 29; i >= 0; i--) {
-        const date = new Date();
-        date.setDate(date.getDate() - i);
-        date.setHours(0, 0, 0, 0);
-        dates.push(date.toISOString().split('T')[0]);
-      }
-    } else if (this.selectedPeriod === 'custom') {
-      const startDate = new Date(this.customStartDate);
-      const endDate = new Date(this.customEndDate);
-      const currentDate = new Date(startDate);
-      
-      while (currentDate <= endDate) {
-        dates.push(currentDate.toISOString().split('T')[0]);
-        currentDate.setDate(currentDate.getDate() + 1);
-      }
-    } else if (this.selectedPeriod === 'all') {
-      // Get all unique dates from sessions
-      const uniqueDates = [...new Set(filteredSessions.map(s => 
-        new Date(s.timestamp).toISOString().split('T')[0]
-      ))].sort();
-      dates.push(...uniqueDates);
+      today.setHours(0,0,0,0);
+      buckets.push({ key: today.toISOString().split('T')[0], label: today.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: today, end: new Date(today.getTime() + 24*3600*1000 - 1) });
+      return buckets;
     }
-    
-    return dates;
-  }
 
-  groupSessionsByDate(sessions: any[]) {
-    const grouped: { [key: string]: any[] } = {};
-    
-    sessions.forEach(session => {
-      const date = new Date(session.timestamp).toISOString().split('T')[0];
-      if (!grouped[date]) {
-        grouped[date] = [];
+    if (this.selectedPeriod === 'week') {
+      // last 7 days (including today)
+      for (let i = 6; i >= 0; i--) {
+        const dStart = new Date();
+        dStart.setDate(dStart.getDate() - i);
+        dStart.setHours(0,0,0,0);
+        const dEnd = new Date(dStart.getTime() + 24*3600*1000 - 1);
+        buckets.push({ key: dStart.toISOString().split('T')[0], label: dStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: dStart, end: dEnd });
       }
-      grouped[date].push(session);
-    });
-    
-    return grouped;
+      return buckets;
+    }
+
+    if (this.selectedPeriod === 'month') {
+      // last 30 days (including today)
+      for (let i = 29; i >= 0; i--) {
+        const dStart = new Date();
+        dStart.setDate(dStart.getDate() - i);
+        dStart.setHours(0,0,0,0);
+        const dEnd = new Date(dStart.getTime() + 24*3600*1000 - 1);
+        buckets.push({ key: dStart.toISOString().split('T')[0], label: dStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: dStart, end: dEnd });
+      }
+      return buckets;
+    }
+
+    if (this.selectedPeriod === 'custom') {
+      const start = this.customStartDate ? new Date(this.customStartDate) : new Date();
+      const end = this.customEndDate ? new Date(this.customEndDate) : new Date();
+      // normalize
+      start.setHours(0,0,0,0);
+      end.setHours(23,59,59,999);
+      const cur = new Date(start);
+      while (cur <= end) {
+        const key = cur.toISOString().split('T')[0];
+        buckets.push({ key, label: cur.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: new Date(cur), end: new Date(cur.getTime() + 24*3600*1000 - 1) });
+        cur.setDate(cur.getDate() + 1);
+      }
+      return buckets;
+    }
+
+    // 'all' => produce monthly buckets from earliest session to now
+    // find earliest session date
+    const timestamps = sessions.map(s => (s.timestamp || s.createdAt || Date.now()));
+    const earliest = new Date(Math.min(...timestamps));
+    earliest.setDate(1); earliest.setHours(0,0,0,0);
+    const monthCursor = new Date(earliest);
+    const today = new Date();
+    today.setHours(23,59,59,999);
+    while (monthCursor <= today) {
+      const year = monthCursor.getFullYear();
+      const month = monthCursor.getMonth();
+      const monthStart = new Date(year, month, 1, 0,0,0,0);
+      const monthEnd = new Date(year, month + 1, 1, 0,0,0,0);
+      monthEnd.setMilliseconds(monthEnd.getMilliseconds() - 1);
+      const key = `${monthStart.getFullYear()}-${String(monthStart.getMonth()+1).padStart(2,'0')}`;
+      const label = monthStart.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+      buckets.push({ key, label, start: monthStart, end: monthEnd });
+      monthCursor.setMonth(monthCursor.getMonth() + 1);
+    }
+    return buckets;
   }
 
+  /**
+   * Group sessions into the date/month buckets described by dateRange.
+   * Returns a map: { bucketKey: [sessions] }
+   */
+  private groupSessionsIntoBuckets(sessions: any[], dateRange: Array<{ key: string; label: string; start: Date; end: Date }>) {
+    const map: Record<string, any[]> = {};
+    for (const dr of dateRange) map[dr.key] = [];
+    for (const s of sessions) {
+      const ts = (s.timestamp || s.createdAt || 0);
+      const d = new Date(ts);
+      for (const dr of dateRange) {
+        if (d >= dr.start && d <= dr.end) {
+          map[dr.key].push(s);
+          break;
+        }
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Update the existing chart (replace labels + datasets)
+   */
   async updateChart() {
-    if (this.chart) {
-      console.log('📈 Updating chart for period:', this.selectedPeriod);    
+    if (!this.chart) {
+      await this.createChart();
+      return;
+    }
+    try {
       const chartData = await this.getChartData();
-      
+      // replace labels
       this.chart.data.labels = chartData.labels;
-      this.chart.data.datasets[0].data = chartData.data;
-      this.chart.update('active'); // Force animation update
+      // replace datasets (remove all and push new ones)
+      this.chart.data.datasets = chartData.datasets;
+      this.chart.update('active');
+      console.log('📈 Chart updated for period:', this.selectedPeriod);
+    } catch (error) {
+      console.error('Error updating chart:', error);
     }
   }
 
   async forceRefresh() {
     console.log('🔄 Force refreshing progress data...');
-    
     try {
-      // Clear localStorage cache
+      // Clear local cache and reload
       localStorage.removeItem('gameSessions');
-      
-      // Reload from Firebase
-      const localData = localStorage.getItem('gameSessions');
-      if (localData) {
-        const sessions = JSON.parse(localData);
-        console.log(`🔄 Found ${sessions.length} cached sessions`);
-      }
-      
-      // Reload all data
       await this.loadProgressData();
       this.generateInsights();
-      
       if (this.chart) {
         await this.updateChart();
+      } else if (this.chartLoaded) {
+        await this.createChart();
       }
-      
       console.log('✅ Progress data refreshed');
     } catch (error) {
       console.error('❌ Error refreshing progress data:', error);
@@ -485,7 +547,6 @@ export class ProgressPage implements OnInit {
   generateInsights() {
     this.insights = [];
 
-    // Overall accuracy insight
     if (this.overallStats.accuracy >= 80) {
       this.insights.push({
         icon: '🎯',
@@ -506,7 +567,6 @@ export class ProgressPage implements OnInit {
       });
     }
 
-    // Time insight
     if (this.overallStats.avgTimePerCard > 10) {
       this.insights.push({
         icon: '⏰',
@@ -515,12 +575,8 @@ export class ProgressPage implements OnInit {
       });
     }
 
-    // Category insight
     if (this.categoryStats.length > 0) {
-      const bestCategory = this.categoryStats.reduce((best, current) => 
-        current.accuracy > best.accuracy ? current : best
-      );
-      
+      const bestCategory = this.categoryStats.reduce((best, current) => current.accuracy > best.accuracy ? current : best);
       if (bestCategory.accuracy > 0) {
         this.insights.push({
           icon: '🌟',
@@ -544,12 +600,11 @@ export class ProgressPage implements OnInit {
         categoryStats: this.categoryStats,
         recentSessions: this.recentSessions,
         exportDate: new Date().toISOString(),
-        source: 'firebase'
+        source: this.dataSource
       };
 
       const dataStr = JSON.stringify(allData, null, 2);
       const dataBlob = new Blob([dataStr], { type: 'application/json' });
-      
       const link = document.createElement('a');
       link.href = URL.createObjectURL(dataBlob);
       link.download = `progress-report-${new Date().toISOString().split('T')[0]}.json`;
@@ -583,10 +638,8 @@ export class ProgressPage implements OnInit {
       const sessions = JSON.parse(localStorage.getItem(key) || '[]');
       sessions.push(sessionWithTimestamp);
       localStorage.setItem(key, JSON.stringify(sessions));
-      
     } catch (error) {
       console.error('Error saving game session:', error);
-      // Fallback to localStorage only
       const uid = localStorage.getItem('userId');
       const key = uid ? `gameSessions:${uid}` : 'gameSessions';
       const sessions = JSON.parse(localStorage.getItem(key) || '[]');
@@ -595,62 +648,49 @@ export class ProgressPage implements OnInit {
     }
   }
 
-
   getDateRange() {
     const now = new Date();
     let start: Date, end: Date;
-
     switch (this.selectedPeriod) {
       case 'today':
-        start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        break;
+        start = new Date(now); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999); break;
       case 'week':
-        start = new Date(now);
-        start.setDate(start.getDate() - 6);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        break;
+        start = new Date(now); start.setDate(start.getDate() - 6); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999); break;
       case 'month':
-        start = new Date(now);
-        start.setDate(start.getDate() - 29);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        break;
+        start = new Date(now); start.setDate(start.getDate() - 29); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999); break;
       case 'custom':
-        start = new Date(this.customStartDate);
-        end = new Date(this.customEndDate);
-        break;
+        start = new Date(this.customStartDate); end = new Date(this.customEndDate); break;
       case 'all':
-        start = new Date(0);
-        end = new Date();
-        break;
+        start = new Date(0); end = new Date(); break;
       default:
-        start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
+        start = new Date(now); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999);
     }
-
     return { start, end };
   }
 
+  /**
+   * getGameSessionData: tries Firebase first, fallback to cached/local.
+   * Returns sessions filtered to current selected period.
+   */
   async getGameSessionData() {
     try {
-      if (this.isFirebaseConnected) {
-        const allSessions = await this.firebaseService.getUserGameSessions();
-        return this.filterSessionsByPeriod(allSessions);
-      } else {
-        const localData = localStorage.getItem('gameSessions');
-        if (localData) {
-          const sessions = JSON.parse(localData);
-          return this.filterSessionsByPeriod(sessions);
+      let allSessions: any[] = [];
+      try {
+        allSessions = await this.firebaseService.getUserGameSessions();
+        this.isFirebaseConnected = true;
+        this.dataSource = 'Firebase';
+      } catch (fbErr) {
+        console.warn('getGameSessionData: firebase fetch failed', fbErr);
+        this.isFirebaseConnected = false;
+        allSessions = this.firebaseService.getCachedData('gameSessions', []);
+        if ((!allSessions || allSessions.length === 0)) {
+          const uid = localStorage.getItem('userId');
+          const localKey = uid ? `gameSessions:${uid}` : 'gameSessions';
+          const raw = localStorage.getItem(localKey) || '[]';
+          try { allSessions = JSON.parse(raw); } catch { allSessions = []; }
         }
       }
+      return this.filterSessionsByPeriod(allSessions);
     } catch (error) {
       console.error('Error getting game session data:', error);
     }
@@ -660,12 +700,14 @@ export class ProgressPage implements OnInit {
   filterSessionsByPeriod(sessions: any[]) {
     const { start, end } = this.getDateRange();
     return sessions.filter(session => {
-      const sessionDate = new Date(session.timestamp);
+      const ts = session.timestamp || session.createdAt || 0;
+      const sessionDate = new Date(ts);
       return sessionDate >= start && sessionDate <= end;
     });
   }
 
   onPeriodChange() {
+    // regenerate chart for new period
     this.updateChart();
   }
 
@@ -687,8 +729,6 @@ export class ProgressPage implements OnInit {
         this.calculateOverallStats(sessions);
         this.calculateCategoryStats(sessions);
         this.loadRecentSessions(sessions);
-        
-        // Update chart with new data
         if (this.chart) {
           this.updateChart();
         }

@@ -120,15 +120,6 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
     this.attachFirebaseFlashcards();
     this.primeFromFirebaseOnce();
     this.openCategoryPicker(); // force a category choice before playing
-    
-    // Listen for user login events to refresh data
-    window.addEventListener('user-logged-in', (e: any) => {
-      console.log('Name That Memory: User logged in event received', e.detail);
-      this.userCategories = this.getAllUserCategories();
-      this.computeCounts();
-      this.attachFirebaseFlashcards();
-      this.primeFromFirebaseOnce();
-    });
   }
 
   ionViewWillEnter() {

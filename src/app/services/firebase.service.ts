@@ -118,46 +118,7 @@ export class FirebaseService {
 
   async login(email: string, password: string): Promise<User> {
     const userCredential = await signInWithEmailAndPassword(this.auth, email, password);
-    const user = userCredential.user;
-    
-    // Initialize user data after login
-    await this.initializeUserAfterLogin(user);
-    
-    return user;
-  }
-
-  /**
-   * Initialize user data after login - set up local storage and ensure progress exists
-   */
-  private async initializeUserAfterLogin(user: User): Promise<void> {
-    try {
-      // Store user ID for data isolation
-      localStorage.setItem('userId', user.uid);
-      localStorage.setItem('userLoggedIn', 'true');
-      localStorage.setItem('userEmail', user.email || '');
-      
-      // Load and cache user profile
-      const userData = await this.getUserData(user.uid);
-      if (userData) {
-        localStorage.setItem('userData', JSON.stringify(userData));
-      }
-      
-      // Ensure progress is initialized
-      await this.ensureProgressInitialized();
-      
-      // Trigger app-wide refresh of subscriptions
-      window.dispatchEvent(new CustomEvent('user-logged-in', { 
-        detail: { 
-          uid: user.uid, 
-          email: user.email,
-          name: userData?.['name'] || userData?.['caregiverInfo']?.['name'] || userData?.['patientInfo']?.['name'] || 'User'
-        } 
-      }));
-      
-      console.log(`✅ User ${user.email} logged in successfully`);
-    } catch (e) {
-      console.error('Error initializing user after login:', e);
-    }
+    return userCredential.user;
   }
 
   async signup(
@@ -211,12 +172,7 @@ export class FirebaseService {
    * Create a flashcard under users/{uid}/flashcards and auto-create activity entries.
    * Only allowed for caregivers/standard (not patient mode).
    */
-  async createFlashcard(card: Omit<UserCard, 'id' | 'userId' | 'createdAt'> & { 
-    type: 'photo' | 'video' | 'manual'; 
-    category?: 'people' | 'places' | 'objects';
-    caregiverName?: string;
-    patientName?: string;
-  }): Promise<string> {
+  async createFlashcard(card: Omit<UserCard, 'id' | 'userId' | 'createdAt'> & { type: 'photo' | 'video' | 'manual'; category?: 'people' | 'places' | 'objects' }): Promise<string> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('User not authenticated');
 
@@ -226,31 +182,22 @@ export class FirebaseService {
       throw new Error('Patients cannot create content');
     }
 
-    // Generate unique ID with timestamp and random component
     const cardId = `card_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
-    const timestamp = Date.now();
-    
-    // Get user names for metadata
-    const caregiverName = profile?.name || profile?.caregiverInfo?.name || 'Unknown Caregiver';
-    const patientName = profile?.patientInfo?.name || 'Unknown Patient';
-    
     const data: any = this.sanitizeForFirestore({
       id: cardId,
       userId: user.uid,
-      createdAt: timestamp,
-      caregiverName,
-      patientName,
-      lastModified: timestamp,
+      createdAt: Date.now(),
       ...card
     });
 
     // Save to main flashcards collection
     await setDoc(doc(this.firestore, 'users', user.uid, 'flashcards', cardId), data);
 
-    // Mirror under users/{uid}/userFlashcards/{category}/{flashcardId} for structured access
+    // Mirror under users/{uid}/userFlashcards/{category}/cards/{flashcardId} for structured access
     const category = (card as any).category as string | undefined;
     if (category && ['people','places','objects'].includes(category)) {
-      await setDoc(doc(this.firestore, 'users', user.uid, 'userFlashcards', category, cardId), data);
+      // NOTE: structured path must include 'cards' subcollection to make collection path odd-length
+      await setDoc(doc(this.firestore, 'users', user.uid, 'userFlashcards', category, 'cards', cardId), data);
     }
 
     // Auto-create activity entries for games referencing this card
@@ -265,7 +212,7 @@ export class FirebaseService {
         id: a.id,
         type: a.type,
         cardId: a.cardId,
-        createdAt: timestamp
+        createdAt: Date.now()
       }));
     }
 
@@ -278,9 +225,7 @@ export class FirebaseService {
         label: card.label,
         image: card.src || (card as any).image,
         category: category || 'uncategorized',
-        createdAt: timestamp,
-        caregiverName,
-        patientName
+        createdAt: Date.now()
       };
       cached.unshift(newCard);
       localStorage.setItem(cachedKey, JSON.stringify(cached));
@@ -288,7 +233,6 @@ export class FirebaseService {
       console.warn('Failed to cache flashcard locally:', e);
     }
 
-    console.log(`✅ Flashcard created: ${cardId} in category ${category} by ${caregiverName}`);
     return cardId;
   }
 
@@ -333,10 +277,10 @@ export class FirebaseService {
       onChange(unique as any);
     };
     for (const cat of cats) {
-      // structured path
-      const path1 = `users/${uid}/userFlashcards/${cat}`;
+      // structured path (must include 'cards' as a subcollection)
+      const path1 = `users/${uid}/userFlashcards/${cat}/cards`;
       console.log('Subscribing to:', path1);
-      const qStructured = query(collection(this.firestore, 'users', uid, 'userFlashcards', cat), orderBy('createdAt', 'desc'));
+      const qStructured = query(collection(this.firestore, 'users', uid, 'userFlashcards', cat, 'cards'), orderBy('createdAt', 'desc'));
       const u1 = onSnapshot(qStructured, (snap) => {
         const arr = snap.docs.map(d => d.data());
         console.log(`[${cat}] received from ${path1}:`, arr.length);
@@ -368,7 +312,7 @@ export class FirebaseService {
     const cats: Array<'people' | 'places' | 'objects'> = ['people','places','objects'];
     for (const cat of cats) {
       try {
-        const structured = await getDocs(query(collection(this.firestore, 'users', uid, 'userFlashcards', cat), orderBy('createdAt', 'desc')));
+        const structured = await getDocs(query(collection(this.firestore, 'users', uid, 'userFlashcards', cat, 'cards'), orderBy('createdAt', 'desc')));
         structured.docs.forEach(d => out.push({ ...(d.data() as any), category: cat }));
       } catch (e) {
         console.warn('getGameFlashcardsOnce structured read error for', cat, e);
@@ -403,7 +347,7 @@ export class FirebaseService {
     } catch { return []; }
   }
 
-  /** Ensure any existing flat flashcards are mirrored into users/{uid}/userFlashcards/{cat}/{id} */
+  /** Ensure any existing flat flashcards are mirrored into users/{uid}/userFlashcards/{cat}/cards/{id} */
   private async mirrorFlashcardsToStructured(uid: string): Promise<void> {
     try {
       const flat = await getDocs(query(collection(this.firestore, 'users', uid, 'flashcards')));
@@ -412,7 +356,7 @@ export class FirebaseService {
         const data: any = d.data();
         const cat = (data?.category || '').toString().toLowerCase();
         if (!['people','places','objects'].includes(cat)) continue;
-        const dest = doc(this.firestore, 'users', uid, 'userFlashcards', cat, data.id || d.id);
+        const dest = doc(this.firestore, 'users', uid, 'userFlashcards', cat, 'cards', data.id || d.id);
         await setDoc(dest, this.sanitizeForFirestore({ ...data, category: cat }), { merge: true });
         written++;
       }
@@ -473,82 +417,19 @@ export class FirebaseService {
   }
 
   async logout(): Promise<void> {
-    // Clear all local data and caches to prevent data leakage between accounts
+    // Clear any local caches that could leak between accounts
     try {
       const lastUid = localStorage.getItem('userId');
-      
-      // Clear all user-specific data
-      if (lastUid) {
-        // Clear game sessions
-        localStorage.removeItem(`gameSessions:${lastUid}`);
-        localStorage.removeItem(`gameSessions_${lastUid}`);
-        
-        // Clear flashcard caches
-        localStorage.removeItem(`cachedGameFlashcards_${lastUid}`);
-        localStorage.removeItem(`photoMemoriesCache_${lastUid}`);
-        localStorage.removeItem(`nameThatMemoryCache_${lastUid}`);
-        localStorage.removeItem(`categoryMatchCache_${lastUid}`);
-        
-        // Clear category-specific caches
-        ['peopleCards','placesCards','objectsCards'].forEach(k => {
-          localStorage.removeItem(`${k}_${lastUid}`);
-        });
-        
-        // Clear user data
-        localStorage.removeItem('userData');
-        localStorage.removeItem('userId');
-        localStorage.removeItem('userLoggedIn');
-        localStorage.removeItem('userEmail');
-      }
-      
-      // Clear legacy keys
-      localStorage.removeItem('gameSessions');
+      localStorage.removeItem('gameSessions'); // legacy key
+      if (lastUid) localStorage.removeItem(`gameSessions:${lastUid}`);
       ['peopleCards','placesCards','objectsCards'].forEach(k => localStorage.removeItem(k));
-      
-      // Clear any other user-specific keys
-      const keysToRemove = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && (key.includes('_') || key.includes('Cache') || key.includes('Sessions'))) {
-          keysToRemove.push(key);
-        }
-      }
-      keysToRemove.forEach(key => localStorage.removeItem(key));
-      
-      console.log('🧹 Cleared all local data for logout');
-    } catch (e) {
-      console.warn('Error clearing local data during logout:', e);
-    }
+    } catch {}
 
     await signOut(this.auth);
   }
 
   getCurrentUser(): User | null {
     return this.auth.currentUser;
-  }
-
-  /**
-   * Get current user's display name for UI
-   */
-  async getCurrentUserName(): Promise<string> {
-    try {
-      const user = this.getCurrentUser();
-      if (!user) return 'Guest';
-      
-      // Try to get from cached user data first
-      const cachedUserData = localStorage.getItem('userData');
-      if (cachedUserData) {
-        const userData = JSON.parse(cachedUserData);
-        return userData?.['name'] || userData?.['caregiverInfo']?.['name'] || userData?.['patientInfo']?.['name'] || user.email || 'User';
-      }
-      
-      // Fallback to Firebase
-      const userData = await this.getUserData(user.uid);
-      return userData?.['name'] || userData?.['caregiverInfo']?.['name'] || userData?.['patientInfo']?.['name'] || user.email || 'User';
-    } catch (e) {
-      console.warn('Error getting current user name:', e);
-      return 'User';
-    }
   }
 
   async getUserData(uid: string) {
@@ -663,14 +544,9 @@ export class FirebaseService {
       const localSessions = JSON.parse(localStorage.getItem(localKey) || '[]');
       localSessions.push(gameSession);
       localStorage.setItem(localKey, JSON.stringify(localSessions));
-      
-      // Update cached data for real-time updates
-      this.cacheData('gameSessions', localSessions);
     } catch (e) {
       console.warn('Failed to cache game session locally:', e);
     }
-
-    console.log(`📊 Game session saved: ${sessionData.category} - ${sessionData.correctAnswers}/${sessionData.totalQuestions} (${Math.round((sessionData.correctAnswers / sessionData.totalQuestions) * 100)}%)`);
   }
 
   async getUserGameSessions(userId?: string): Promise<GameSession[]> {

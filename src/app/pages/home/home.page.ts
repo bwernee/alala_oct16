@@ -193,7 +193,9 @@ export class HomePage implements OnInit, OnDestroy {
   private async loadUserProfile() {
     try {
       // Try to get user name from Firebase service first
-      this.userName = await this.firebaseService.getCurrentUserName();
+      const user = this.firebaseService.getCurrentUser();
+    this.userName = user?.displayName || 'Guest';
+
       
       // Fallback to local storage
       if (!this.userName) {

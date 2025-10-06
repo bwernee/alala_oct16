@@ -278,7 +278,8 @@ export class ObjectsPage implements OnInit, OnDestroy {
   private attachFlashcardsSubscription() {
     try {
       this.flashcardsUnsub?.();
-      this.flashcardsUnsub = this.firebaseService.subscribeToFlashcards((all) => {
+      // Use structured game flashcards subscription which merges structured + flat collections
+      this.flashcardsUnsub = (this.firebaseService as any).subscribeToGameFlashcards?.((all: any[]) => {
         const objs = (all || []).filter((c: any) => (c?.category || '').toLowerCase() === 'objects');
         const seen = new Set<string>();
         const mapped = objs

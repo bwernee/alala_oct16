@@ -218,7 +218,7 @@ export class ProgressPage implements OnInit {
 
     this.recentSessions = sessions
       .slice() // copy
-      .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0))
+      .sort((a, b) => new Date(b.timestamp || b.createdAt || 0).getTime() - new Date(a.timestamp || a.createdAt || 0).getTime())
       .slice(0, 5)
       .map(session => ({
         date: new Date(session.timestamp || session.createdAt || Date.now()),
@@ -707,13 +707,13 @@ export class ProgressPage implements OnInit {
   }
 
   onPeriodChange() {
-    // regenerate chart for new period
-    this.updateChart();
+    // Recalculate stats and chart for new period
+    this.recalculateForCurrentFilter();
   }
 
   onCustomDateChange() {
     if (this.customStartDate && this.customEndDate) {
-      this.updateChart();
+      this.recalculateForCurrentFilter();
     }
   }
 
@@ -726,15 +726,23 @@ export class ProgressPage implements OnInit {
     try {
       this.firebaseService.subscribeToGameSessions((sessions) => {
         console.log('📊 Progress page: Received real-time game sessions:', sessions.length);
-        this.calculateOverallStats(sessions);
-        this.calculateCategoryStats(sessions);
-        this.loadRecentSessions(sessions);
-        if (this.chart) {
-          this.updateChart();
-        }
+        const filtered = this.filterSessionsByPeriod(sessions);
+        this.calculateOverallStats(filtered);
+        this.calculateCategoryStats(filtered);
+        this.loadRecentSessions(filtered);
+        this.updateChart();
       });
     } catch (e) {
       console.error('Failed to subscribe to game sessions:', e);
     }
+  }
+
+  /** Recompute stats and chart for the currently selected period */
+  private async recalculateForCurrentFilter() {
+    const sessions = await this.getGameSessionData();
+    this.calculateOverallStats(sessions);
+    this.calculateCategoryStats(sessions);
+    this.loadRecentSessions(sessions);
+    await this.updateChart();
   }
 }

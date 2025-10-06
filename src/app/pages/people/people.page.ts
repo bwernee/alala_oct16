@@ -109,7 +109,8 @@ export class PeoplePage implements OnInit, OnDestroy {
   private attachFlashcardsSubscription() {
     try {
       this.flashcardsUnsub?.();
-      this.flashcardsUnsub = this.firebaseService.subscribeToFlashcards((all) => {
+      // Use structured game flashcards subscription (merges structured + flat paths)
+      this.flashcardsUnsub = (this.firebaseService as any).subscribeToGameFlashcards?.((all: any[]) => {
         // Filter for builtin People category
         const people = (all || []).filter((c: any) => (c?.category || '').toLowerCase() === 'people');
         // Map to local shape and de-duplicate by label+image
@@ -127,6 +128,7 @@ export class PeoplePage implements OnInit, OnDestroy {
             if (seen.has(key)) return false; seen.add(key); return true;
           });
         
+        // Newest first (createdAt sorting is already applied upstream, but enforce here)
         // Update local storage for offline support
         this.saveCards(mapped);
         

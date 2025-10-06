@@ -277,7 +277,8 @@ export class PlacesPage implements OnInit, OnDestroy {
   private attachFlashcardsSubscription() {
     try {
       this.flashcardsUnsub?.();
-      this.flashcardsUnsub = this.firebaseService.subscribeToFlashcards((all) => {
+      // Use structured + flat merged game subscription for Places category
+      this.flashcardsUnsub = (this.firebaseService as any).subscribeToGameFlashcards?.((all: any[]) => {
         const places = (all || []).filter((c: any) => (c?.category || '').toLowerCase() === 'places');
         const seen = new Set<string>();
         const mapped = places

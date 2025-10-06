@@ -75,9 +75,16 @@ export class SettingsPage implements OnInit {
       if (user) {
         const data = await this.firebaseService.getUserData(user.uid);
         this.userData = data || {};
+        
+        // Use Firebase security code if available, otherwise use UID as security code
         if (this.userData?.securityCode) {
           this.securityCode = String(this.userData.securityCode);
+        } else {
+          // Use UID as the security code for caregiver linking
+          this.securityCode = user.uid;
+          this.userData.securityCode = user.uid;
         }
+        
         await this.generateQRData();
         return;
       }

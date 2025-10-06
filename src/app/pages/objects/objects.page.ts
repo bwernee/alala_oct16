@@ -284,9 +284,17 @@ export class ObjectsPage implements OnInit, OnDestroy {
         const mapped = objs
           .map((c: any) => ({ id: c.id, label: c.label, image: c.src || c.image, audio: c.audio || undefined, duration: Number(c.duration || 0) }))
           .filter((c: any) => { const key = `${(c.label||'').toLowerCase()}::${c.image||''}`; if (seen.has(key)) return false; seen.add(key); return true; });
+        
+        // Update local storage for offline support
+        this.saveCards(mapped);
+        
         this.objectCards = mapped;
         if (this.objectCards.length > 0 && !this.currentCard) this.setCard(0);
+        
+        console.log(`📦 Objects page: Loaded ${mapped.length} objects flashcards from Firebase`);
       });
-    } catch {}
+    } catch (e) {
+      console.error('Failed to attach flashcards subscription:', e);
+    }
   }
 }

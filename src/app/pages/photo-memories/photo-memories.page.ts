@@ -280,16 +280,34 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
 
         const prev = this.currentCard?.id;
         this.cards = mapped.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        
+        // Cache locally for offline support
+        this.cacheCardsLocally(this.cards);
+        
         if (this.cards.length === 0) { this.idx = -1; this.stopAudio(); this.cdr.detectChanges(); return; }
         const keep = prev ? this.cards.findIndex(c => c.id === prev) : -1;
         this.idx = keep >= 0 ? keep : Math.min(Math.max(this.idx, 0), this.cards.length - 1);
+        
+        console.log(`📸 Photo Memories: Loaded ${mapped.length} flashcards from Firebase`);
         this.cdr.detectChanges();
       });
-    } catch {}
+    } catch (e) {
+      console.error('Failed to attach flashcards subscription:', e);
+    }
   }
   private detachFlashcardsSubscription() {
     try { this.flashcardsUnsub?.(); } catch {}
     this.flashcardsUnsub = undefined;
+  }
+
+  private cacheCardsLocally(cards: UnifiedCard[]) {
+    try {
+      const uid = localStorage.getItem('userId') || 'anon';
+      const cacheKey = `photoMemoriesCache_${uid}`;
+      localStorage.setItem(cacheKey, JSON.stringify(cards));
+    } catch (e) {
+      console.warn('Failed to cache photo memories locally:', e);
+    }
   }
 
   // ===== Navigation =====

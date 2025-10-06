@@ -552,6 +552,7 @@ export class AddFlashcardPage implements OnInit {
             duration: this.audio ? this.audioDuration : 0,
             category: this.category
           } as any);
+          console.log('✅ Flashcard saved to Firebase successfully');
         } catch (err) {
           console.warn('Failed to save flashcard to Firebase', err);
         }
@@ -593,6 +594,7 @@ export class AddFlashcardPage implements OnInit {
             duration: this.audio ? this.audioDuration : 0,
             categoryId: targetId
           } as any);
+          console.log('✅ Custom flashcard saved to Firebase successfully');
         } catch (err) {
           console.warn('Failed to save custom flashcard to Firebase', err);
         }

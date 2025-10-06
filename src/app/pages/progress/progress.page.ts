@@ -50,6 +50,20 @@ export class ProgressPage implements OnInit {
     if (this.chartLoaded) {
       await this.createChart();
     }
+    
+    // Subscribe to real-time game sessions for live updates
+    this.subscribeToGameSessions();
+    
+    // Listen for user login events to refresh data
+    window.addEventListener('user-logged-in', (e: any) => {
+      console.log('Progress page: User logged in event received', e.detail);
+      this.loadProgressData();
+      this.generateInsights();
+      if (this.chartLoaded) {
+        this.createChart();
+      }
+      this.subscribeToGameSessions();
+    });
   }
 
   async loadChartJS() {
@@ -95,29 +109,45 @@ export class ProgressPage implements OnInit {
           this.loadRecentSessions(sessions);
           this.dataSource = 'Firebase';
           this.isFirebaseConnected = true;
+          
+          // Cache for offline support
+          this.firebaseService.cacheData('gameSessions', sessions);
+          
           this.isLoading = false;
           return;
         }
       } catch (firebaseError) {
-        console.log('📊 Firebase not available, trying localStorage...');
+        console.log('📊 Firebase not available, trying cached data...');
         this.isFirebaseConnected = false;
       }
       
-      // Fallback to localStorage (scoped per-user to avoid leakage)
-      console.log('📊 Loading from localStorage...');
-      const uid = localStorage.getItem('userId');
-      const localData = uid ? localStorage.getItem(`gameSessions:${uid}`) : null;
-      if (localData) {
-        const sessions = JSON.parse(localData);
-        console.log(`📊 Found ${sessions.length} localStorage sessions`);
+      // Fallback to cached data (offline-first support)
+      console.log('📊 Loading from cached data...');
+      const cachedSessions = this.firebaseService.getCachedData('gameSessions', []);
+      if (cachedSessions.length > 0) {
+        console.log(`📊 Found ${cachedSessions.length} cached sessions`);
         
-        this.calculateOverallStats(sessions);
-        this.calculateCategoryStats(sessions);
-        this.loadRecentSessions(sessions);
-        this.dataSource = 'Local Storage';
+        this.calculateOverallStats(cachedSessions);
+        this.calculateCategoryStats(cachedSessions);
+        this.loadRecentSessions(cachedSessions);
+        this.dataSource = 'Cached Data';
       } else {
-        console.log('📊 No progress data found - user needs to play games first');
-        this.dataSource = 'No Data';
+        // Final fallback to localStorage (scoped per-user to avoid leakage)
+        console.log('📊 Loading from localStorage...');
+        const uid = localStorage.getItem('userId');
+        const localData = uid ? localStorage.getItem(`gameSessions:${uid}`) : null;
+        if (localData) {
+          const sessions = JSON.parse(localData);
+          console.log(`📊 Found ${sessions.length} localStorage sessions`);
+          
+          this.calculateOverallStats(sessions);
+          this.calculateCategoryStats(sessions);
+          this.loadRecentSessions(sessions);
+          this.dataSource = 'Local Storage';
+        } else {
+          console.log('📊 No progress data found - user needs to play games first');
+          this.dataSource = 'No Data';
+        }
       }
       
       this.isLoading = false;
@@ -306,12 +336,12 @@ export class ProgressPage implements OnInit {
 
       console.log(`📈 Found ${allSessions.length} sessions for chart`);
 
-      // Build per-category datasets
+      // Build per-category datasets with specific colors as requested
       const cats = [
-        { key: 'people', label: 'People', color: '#3b82f6' },
-        { key: 'places', label: 'Places', color: '#10b981' },
-        { key: 'objects', label: 'Objects', color: '#f59e0b' },
-        { key: 'category-match', label: 'Category Match', color: '#ef4444' }
+        { key: 'people', label: 'Name That Memory - People', color: '#3b82f6' }, // Color A - Blue
+        { key: 'places', label: 'Name That Memory - Places', color: '#10b981' }, // Color A - Green
+        { key: 'objects', label: 'Name That Memory - Objects', color: '#f59e0b' }, // Color A - Orange
+        { key: 'category-match', label: 'Category Match', color: '#ef4444' } // Color B - Red
       ];
 
       // Create date range and map label formatting
@@ -648,5 +678,23 @@ export class ProgressPage implements OnInit {
   togglePatientMode() {
     this.isPatientMode = !this.isPatientMode;
     console.log('Patient mode toggled:', this.isPatientMode);
+  }
+
+  private subscribeToGameSessions() {
+    try {
+      this.firebaseService.subscribeToGameSessions((sessions) => {
+        console.log('📊 Progress page: Received real-time game sessions:', sessions.length);
+        this.calculateOverallStats(sessions);
+        this.calculateCategoryStats(sessions);
+        this.loadRecentSessions(sessions);
+        
+        // Update chart with new data
+        if (this.chart) {
+          this.updateChart();
+        }
+      });
+    } catch (e) {
+      console.error('Failed to subscribe to game sessions:', e);
+    }
   }
 }

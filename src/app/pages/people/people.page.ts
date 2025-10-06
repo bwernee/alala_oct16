@@ -54,6 +54,14 @@ export class PeoplePage implements OnInit, OnDestroy {
 
     // React to Patient Mode changes from Home
     window.addEventListener('patientMode-changed', this.modeListener);
+    
+    // Listen for user login events to refresh data
+    window.addEventListener('user-logged-in', (e: any) => {
+      console.log('People page: User logged in event received', e.detail);
+      this.peopleCards = this.getCards();
+      if (this.peopleCards.length > 0) this.setCard(0);
+      this.attachFlashcardsSubscription();
+    });
   }
 
   // Refresh when returning from Add page
@@ -118,10 +126,18 @@ export class PeoplePage implements OnInit, OnDestroy {
             const key = `${(c.label||'').toLowerCase()}::${c.image||''}`;
             if (seen.has(key)) return false; seen.add(key); return true;
           });
+        
+        // Update local storage for offline support
+        this.saveCards(mapped);
+        
         this.peopleCards = mapped;
         if (this.peopleCards.length > 0 && !this.currentCard) this.setCard(0);
+        
+        console.log(`👥 People page: Loaded ${mapped.length} people flashcards from Firebase`);
       });
-    } catch {}
+    } catch (e) {
+      console.error('Failed to attach flashcards subscription:', e);
+    }
   }
 
   // legacy handler removed; Firebase subscription is the single source now

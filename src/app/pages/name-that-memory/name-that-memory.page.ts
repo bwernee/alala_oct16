@@ -1,3 +1,4 @@
+// src/app/pages/name-that-memory/name-that-memory.page.ts
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Router } from '@angular/router';
 import { FirebaseService } from '../../services/firebase.service';
@@ -119,6 +120,15 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
     this.attachFirebaseFlashcards();
     this.primeFromFirebaseOnce();
     this.openCategoryPicker(); // force a category choice before playing
+    
+    // Listen for user login events to refresh data
+    window.addEventListener('user-logged-in', (e: any) => {
+      console.log('Name That Memory: User logged in event received', e.detail);
+      this.userCategories = this.getAllUserCategories();
+      this.computeCounts();
+      this.attachFirebaseFlashcards();
+      this.primeFromFirebaseOnce();
+    });
   }
 
   ionViewWillEnter() {
@@ -285,16 +295,21 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
           .map((c: any) => ({
             id: c.id,
             label: (c.label || '').toString().trim(),
-            image: (c.image || '').toString().trim(),
+            image: (c.image || c.src || '').toString().trim(),
             category: (c.category || '').toString().trim().toLowerCase() as Category
           }))
           .filter(c => !!c.label && !!c.image)
           .filter(c => { const k = `${c.category}::${c.label.toLowerCase()}::${c.image}`; if (seen.has(k)) return false; seen.add(k); return true; });
 
+        // Cache locally for offline support
+        this.cacheGameCardsLocally(this.firebaseCards);
+
         // Always refresh the run to include cards immediately (fallback logic handles empty)
         if (this.selectedFilter) this.setupNewRun();
       });
-    } catch {}
+    } catch (e) {
+      console.error('Failed to attach Firebase flashcards:', e);
+    }
   }
 
   private async primeFromFirebaseOnce() {
@@ -642,5 +657,15 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
       objects: objects.length,
       custom: customCounts
     };
+  }
+
+  private cacheGameCardsLocally(cards: GameCard[]) {
+    try {
+      const uid = localStorage.getItem('userId') || 'anon';
+      const cacheKey = `nameThatMemoryCache_${uid}`;
+      localStorage.setItem(cacheKey, JSON.stringify(cards));
+    } catch (e) {
+      console.warn('Failed to cache game cards locally:', e);
+    }
   }
 }

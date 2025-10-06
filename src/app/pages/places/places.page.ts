@@ -283,9 +283,17 @@ export class PlacesPage implements OnInit, OnDestroy {
         const mapped = places
           .map((c: any) => ({ id: c.id, label: c.label, image: c.src || c.image, audio: c.audio || undefined, duration: Number(c.duration || 0) }))
           .filter((c: any) => { const key = `${(c.label||'').toLowerCase()}::${c.image||''}`; if (seen.has(key)) return false; seen.add(key); return true; });
+        
+        // Update local storage for offline support
+        this.saveCards(mapped);
+        
         this.placeCards = mapped;
         if (this.placeCards.length > 0 && !this.currentCard) this.setCard(0);
+        
+        console.log(`📍 Places page: Loaded ${mapped.length} places flashcards from Firebase`);
       });
-    } catch {}
+    } catch (e) {
+      console.error('Failed to attach flashcards subscription:', e);
+    }
   }
 }

@@ -1,3 +1,4 @@
+// src/app/pages/category-match/category-match.page.ts
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Router } from '@angular/router';
 import { FirebaseService } from '../../services/firebase.service';
@@ -83,6 +84,9 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
   // Defaults used if user categories are too few
   private readonly DEFAULT_CATEGORIES = ['People', 'Places', 'Objects', 'Events'];
 
+  private gcUnsub?: any;
+  private firebaseCards: GameCard[] = [];
+
   constructor(private router: Router, private firebaseService: FirebaseService) {}
 
   // ===== Header helpers =====
@@ -101,6 +105,13 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
     this.loadPatientModeFromStorage();
     this.attachFirebaseFlashcards();
     this.primeFromFirebaseOnce();
+    
+    // Listen for user login events to refresh data
+    window.addEventListener('user-logged-in', (e: any) => {
+      console.log('Category Match: User logged in event received', e.detail);
+      this.attachFirebaseFlashcards();
+      this.primeFromFirebaseOnce();
+    });
   }
 
   ngOnDestroy(): void { try { this.gcUnsub?.(); } catch {} }
@@ -134,19 +145,27 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
     }
   }
 
-  // --------- Data loading & normalization ---------
-  private gcUnsub?: any;
-  private firebaseCards: GameCard[] = [];
   private attachFirebaseFlashcards() {
     try {
       this.gcUnsub?.();
       this.gcUnsub = this.firebaseService.subscribeToGameFlashcards((cards) => {
         console.log('CategoryMatch subscribeToGameFlashcards received:', (cards || []).length);
-        this.firebaseCards = cards as any;
+        this.firebaseCards = (cards || []).map((c:any) => ({
+          id: c.id,
+          label: c.label,
+          image: c.image || c.src || '',
+          category: (c.category || '').toString()
+        }));
+        
+        // Cache locally for offline support
+        this.cacheGameCardsLocally(this.firebaseCards);
+        
         // Always attempt to rebuild; fallback will include legacy/local keys if empty
         this.loadAllCardsAndCategories();
       });
-    } catch {}
+    } catch (e) {
+      console.error('Failed to attach Firebase flashcards:', e);
+    }
   }
 
   private async primeFromFirebaseOnce() {
@@ -444,7 +463,7 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
     return card.image;
   }
 
-  // --------- Utils ---------
+  // --------- Utils (same as earlier) ---------
   private shuffle<T>(arr: T[]): T[] {
     const a = [...arr];
     for (let i = a.length - 1; i > 0; i--) {
@@ -492,5 +511,15 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
       }
     }
     return dp[m][n];
+  }
+
+  private cacheGameCardsLocally(cards: GameCard[]) {
+    try {
+      const uid = localStorage.getItem('userId') || 'anon';
+      const cacheKey = `categoryMatchCache_${uid}`;
+      localStorage.setItem(cacheKey, JSON.stringify(cards));
+    } catch (e) {
+      console.warn('Failed to cache game cards locally:', e);
+    }
   }
 }

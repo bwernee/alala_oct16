@@ -1,10 +1,9 @@
+// src/app/services/firebase.service.ts
 import { Injectable, inject } from '@angular/core';
 import { Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from '@angular/fire/auth';
 import { Firestore, doc, setDoc, getDoc, addDoc, collection, query, where, orderBy, limit, getDocs, updateDoc, deleteDoc, writeBatch } from '@angular/fire/firestore';
 import { onSnapshot, Unsubscribe } from '@firebase/firestore';
 import { Storage, ref, uploadBytes, getDownloadURL, deleteObject } from '@angular/fire/storage';
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
 
 // Database structure interfaces
 interface UserData {
@@ -119,7 +118,46 @@ export class FirebaseService {
 
   async login(email: string, password: string): Promise<User> {
     const userCredential = await signInWithEmailAndPassword(this.auth, email, password);
-    return userCredential.user;
+    const user = userCredential.user;
+    
+    // Initialize user data after login
+    await this.initializeUserAfterLogin(user);
+    
+    return user;
+  }
+
+  /**
+   * Initialize user data after login - set up local storage and ensure progress exists
+   */
+  private async initializeUserAfterLogin(user: User): Promise<void> {
+    try {
+      // Store user ID for data isolation
+      localStorage.setItem('userId', user.uid);
+      localStorage.setItem('userLoggedIn', 'true');
+      localStorage.setItem('userEmail', user.email || '');
+      
+      // Load and cache user profile
+      const userData = await this.getUserData(user.uid);
+      if (userData) {
+        localStorage.setItem('userData', JSON.stringify(userData));
+      }
+      
+      // Ensure progress is initialized
+      await this.ensureProgressInitialized();
+      
+      // Trigger app-wide refresh of subscriptions
+      window.dispatchEvent(new CustomEvent('user-logged-in', { 
+        detail: { 
+          uid: user.uid, 
+          email: user.email,
+          name: userData?.['name'] || userData?.['caregiverInfo']?.['name'] || userData?.['patientInfo']?.['name'] || 'User'
+        } 
+      }));
+      
+      console.log(`✅ User ${user.email} logged in successfully`);
+    } catch (e) {
+      console.error('Error initializing user after login:', e);
+    }
   }
 
   async signup(
@@ -173,7 +211,12 @@ export class FirebaseService {
    * Create a flashcard under users/{uid}/flashcards and auto-create activity entries.
    * Only allowed for caregivers/standard (not patient mode).
    */
-  async createFlashcard(card: Omit<UserCard, 'id' | 'userId' | 'createdAt'> & { type: 'photo' | 'video' | 'manual'; category?: 'people' | 'places' | 'objects' }): Promise<string> {
+  async createFlashcard(card: Omit<UserCard, 'id' | 'userId' | 'createdAt'> & { 
+    type: 'photo' | 'video' | 'manual'; 
+    category?: 'people' | 'places' | 'objects';
+    caregiverName?: string;
+    patientName?: string;
+  }): Promise<string> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('User not authenticated');
 
@@ -183,14 +226,25 @@ export class FirebaseService {
       throw new Error('Patients cannot create content');
     }
 
+    // Generate unique ID with timestamp and random component
     const cardId = `card_${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+    const timestamp = Date.now();
+    
+    // Get user names for metadata
+    const caregiverName = profile?.name || profile?.caregiverInfo?.name || 'Unknown Caregiver';
+    const patientName = profile?.patientInfo?.name || 'Unknown Patient';
+    
     const data: any = this.sanitizeForFirestore({
       id: cardId,
       userId: user.uid,
-      createdAt: Date.now(),
+      createdAt: timestamp,
+      caregiverName,
+      patientName,
+      lastModified: timestamp,
       ...card
     });
 
+    // Save to main flashcards collection
     await setDoc(doc(this.firestore, 'users', user.uid, 'flashcards', cardId), data);
 
     // Mirror under users/{uid}/userFlashcards/{category}/{flashcardId} for structured access
@@ -211,10 +265,30 @@ export class FirebaseService {
         id: a.id,
         type: a.type,
         cardId: a.cardId,
-        createdAt: Date.now()
+        createdAt: timestamp
       }));
     }
 
+    // Cache locally for offline support
+    try {
+      const cachedKey = `cachedGameFlashcards_${user.uid}`;
+      const cached = JSON.parse(localStorage.getItem(cachedKey) || '[]');
+      const newCard = {
+        id: cardId,
+        label: card.label,
+        image: card.src || (card as any).image,
+        category: category || 'uncategorized',
+        createdAt: timestamp,
+        caregiverName,
+        patientName
+      };
+      cached.unshift(newCard);
+      localStorage.setItem(cachedKey, JSON.stringify(cached));
+    } catch (e) {
+      console.warn('Failed to cache flashcard locally:', e);
+    }
+
+    console.log(`✅ Flashcard created: ${cardId} in category ${category} by ${caregiverName}`);
     return cardId;
   }
 
@@ -259,6 +333,7 @@ export class FirebaseService {
       onChange(unique as any);
     };
     for (const cat of cats) {
+      // structured path
       const path1 = `users/${uid}/userFlashcards/${cat}`;
       console.log('Subscribing to:', path1);
       const qStructured = query(collection(this.firestore, 'users', uid, 'userFlashcards', cat), orderBy('createdAt', 'desc'));
@@ -267,9 +342,10 @@ export class FirebaseService {
         console.log(`[${cat}] received from ${path1}:`, arr.length);
         latest[`structured_${cat}`] = arr;
         emit();
-      });
+      }, (err) => { console.warn('structured snapshot error', err); });
       unsubs.push(u1);
 
+      // flat path: users/{uid}/flashcards where category == cat
       const path2 = `users/${uid}/flashcards (filter by category=${cat})`;
       console.log('Subscribing to:', path2);
       const qFlat = query(collection(this.firestore, 'users', uid, 'flashcards'), where('category', '==', cat), orderBy('createdAt', 'desc'));
@@ -278,7 +354,7 @@ export class FirebaseService {
         console.log(`[${cat}] received from flat flashcards:`, arr.length);
         latest[`flat_${cat}`] = arr;
         emit();
-      });
+      }, (err) => { console.warn('flat snapshot error', err); });
       unsubs.push(u2);
     }
     return () => { unsubs.forEach(u => { try { u(); } catch {} }); };
@@ -294,11 +370,15 @@ export class FirebaseService {
       try {
         const structured = await getDocs(query(collection(this.firestore, 'users', uid, 'userFlashcards', cat), orderBy('createdAt', 'desc')));
         structured.docs.forEach(d => out.push({ ...(d.data() as any), category: cat }));
-      } catch {}
+      } catch (e) {
+        console.warn('getGameFlashcardsOnce structured read error for', cat, e);
+      }
       try {
         const flat = await getDocs(query(collection(this.firestore, 'users', uid, 'flashcards'), where('category', '==', cat), orderBy('createdAt', 'desc')));
         flat.docs.forEach(d => out.push(d.data() as any));
-      } catch {}
+      } catch (e) {
+        console.warn('getGameFlashcardsOnce flat read error for', cat, e);
+      }
     }
     const mapped = out
       .map((d: any) => ({ id: d.id, label: d.label, image: d.src || d.image, category: (d.category || '').toString(), createdAt: d.createdAt }))
@@ -393,19 +473,82 @@ export class FirebaseService {
   }
 
   async logout(): Promise<void> {
-    // Clear any local caches that could leak between accounts
+    // Clear all local data and caches to prevent data leakage between accounts
     try {
       const lastUid = localStorage.getItem('userId');
-      localStorage.removeItem('gameSessions'); // legacy key
-      if (lastUid) localStorage.removeItem(`gameSessions:${lastUid}`);
+      
+      // Clear all user-specific data
+      if (lastUid) {
+        // Clear game sessions
+        localStorage.removeItem(`gameSessions:${lastUid}`);
+        localStorage.removeItem(`gameSessions_${lastUid}`);
+        
+        // Clear flashcard caches
+        localStorage.removeItem(`cachedGameFlashcards_${lastUid}`);
+        localStorage.removeItem(`photoMemoriesCache_${lastUid}`);
+        localStorage.removeItem(`nameThatMemoryCache_${lastUid}`);
+        localStorage.removeItem(`categoryMatchCache_${lastUid}`);
+        
+        // Clear category-specific caches
+        ['peopleCards','placesCards','objectsCards'].forEach(k => {
+          localStorage.removeItem(`${k}_${lastUid}`);
+        });
+        
+        // Clear user data
+        localStorage.removeItem('userData');
+        localStorage.removeItem('userId');
+        localStorage.removeItem('userLoggedIn');
+        localStorage.removeItem('userEmail');
+      }
+      
+      // Clear legacy keys
+      localStorage.removeItem('gameSessions');
       ['peopleCards','placesCards','objectsCards'].forEach(k => localStorage.removeItem(k));
-    } catch {}
+      
+      // Clear any other user-specific keys
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.includes('_') || key.includes('Cache') || key.includes('Sessions'))) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach(key => localStorage.removeItem(key));
+      
+      console.log('🧹 Cleared all local data for logout');
+    } catch (e) {
+      console.warn('Error clearing local data during logout:', e);
+    }
 
     await signOut(this.auth);
   }
 
   getCurrentUser(): User | null {
     return this.auth.currentUser;
+  }
+
+  /**
+   * Get current user's display name for UI
+   */
+  async getCurrentUserName(): Promise<string> {
+    try {
+      const user = this.getCurrentUser();
+      if (!user) return 'Guest';
+      
+      // Try to get from cached user data first
+      const cachedUserData = localStorage.getItem('userData');
+      if (cachedUserData) {
+        const userData = JSON.parse(cachedUserData);
+        return userData?.['name'] || userData?.['caregiverInfo']?.['name'] || userData?.['patientInfo']?.['name'] || user.email || 'User';
+      }
+      
+      // Fallback to Firebase
+      const userData = await this.getUserData(user.uid);
+      return userData?.['name'] || userData?.['caregiverInfo']?.['name'] || userData?.['patientInfo']?.['name'] || user.email || 'User';
+    } catch (e) {
+      console.warn('Error getting current user name:', e);
+      return 'User';
+    }
   }
 
   async getUserData(uid: string) {
@@ -513,6 +656,21 @@ export class FirebaseService {
       collection(this.firestore, 'users', user.uid, 'userProgress', 'stats', 'gameSessions'),
       gameSession
     );
+
+    // Also save to localStorage for offline support
+    try {
+      const localKey = `gameSessions_${user.uid}`;
+      const localSessions = JSON.parse(localStorage.getItem(localKey) || '[]');
+      localSessions.push(gameSession);
+      localStorage.setItem(localKey, JSON.stringify(localSessions));
+      
+      // Update cached data for real-time updates
+      this.cacheData('gameSessions', localSessions);
+    } catch (e) {
+      console.warn('Failed to cache game session locally:', e);
+    }
+
+    console.log(`📊 Game session saved: ${sessionData.category} - ${sessionData.correctAnswers}/${sessionData.totalQuestions} (${Math.round((sessionData.correctAnswers / sessionData.totalQuestions) * 100)}%)`);
   }
 
   async getUserGameSessions(userId?: string): Promise<GameSession[]> {
@@ -690,6 +848,30 @@ export class FirebaseService {
     const user = this.getCurrentUser();
     if (!user) throw new Error('User not authenticated');
     await this.initializeUserProgress(user.uid);
+  }
+
+  /** Offline-first support: Get cached data when Firebase is unavailable */
+  getCachedData<T>(key: string, fallback: T): T {
+    try {
+      const uid = this.getCurrentUser()?.uid || localStorage.getItem('userId') || 'anon';
+      const cachedKey = `${key}_${uid}`;
+      const cached = localStorage.getItem(cachedKey);
+      return cached ? JSON.parse(cached) : fallback;
+    } catch (e) {
+      console.warn(`Failed to get cached data for ${key}:`, e);
+      return fallback;
+    }
+  }
+
+  /** Offline-first support: Cache data locally */
+  cacheData<T>(key: string, data: T): void {
+    try {
+      const uid = this.getCurrentUser()?.uid || localStorage.getItem('userId') || 'anon';
+      const cacheKey = `${key}_${uid}`;
+      localStorage.setItem(cacheKey, JSON.stringify(data));
+    } catch (e) {
+      console.warn(`Failed to cache data for ${key}:`, e);
+    }
   }
 
   // ===== CATEGORY MATCH PROGRESS TRACKING =====

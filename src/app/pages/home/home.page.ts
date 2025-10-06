@@ -60,6 +60,13 @@ export class HomePage implements OnInit, OnDestroy {
     // Update Home immediately when Settings saves profile
     this.profileListener = () => this.loadUserProfile();
     window.addEventListener('user-profile-updated', this.profileListener);
+    
+    // Listen for user login events to refresh data
+    window.addEventListener('user-logged-in', (e: any) => {
+      console.log('Home page: User logged in event received', e.detail);
+      this.loadUserProfile();
+      this.loadTodayStats();
+    });
   }
 
   ngOnDestroy(): void {
@@ -183,15 +190,28 @@ export class HomePage implements OnInit, OnDestroy {
   }
 
   /* ---------------- Profile ---------------- */
-  private loadUserProfile() {
+  private async loadUserProfile() {
     try {
+      // Try to get user name from Firebase service first
+      this.userName = await this.firebaseService.getCurrentUserName();
+      
+      // Fallback to local storage
+      if (!this.userName) {
+        const raw = localStorage.getItem('userData');
+        const data = raw ? JSON.parse(raw) : {};
+        this.userName = data?.name || data?.caregiverInfo?.name || data?.patientInfo?.name || 'User';
+      }
+      
+      // Get user photo from local storage (could be enhanced to store in Firebase)
       const raw = localStorage.getItem('userData');
       const data = raw ? JSON.parse(raw) : {};
       this.userPhoto = data?.photo || '';
-      this.userName  = data?.name  || '';
-    } catch {
+      
+      console.log(`🏠 Home page: Loaded profile for ${this.userName}`);
+    } catch (e) {
+      console.warn('Error loading user profile:', e);
       this.userPhoto = '';
-      this.userName  = '';
+      this.userName = 'User';
     }
   }
 

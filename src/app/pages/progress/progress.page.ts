@@ -412,42 +412,74 @@ export class ProgressPage implements OnInit {
    * Returns array of { key, label, dateStart, dateEnd }.
    * - key: internal string used to group sessions
    * - label: display label for chart x-axis
+   *
+   * CHANGED: Removed 'all' handling. Implemented:
+   *  - 'today' => last 7 days (labels: Mon, Oct 6)
+   *  - 'week'  => last 4 weekly buckets (labels: Week 1..4)
+   *  - 'month' => last 4 monthly buckets (labels: Month 1..4)
    */
   private getChartDateRangeFromSessions(sessions: any[]) {
     const now = new Date();
     const buckets: Array<{ key: string; label: string; start: Date; end: Date }> = [];
 
-    if (this.selectedPeriod === 'today') {
-      const today = new Date();
-      today.setHours(0,0,0,0);
-      buckets.push({ key: today.toISOString().split('T')[0], label: today.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: today, end: new Date(today.getTime() + 24*3600*1000 - 1) });
-      return buckets;
-    }
+    // TODAY — show daily buckets starting from yesterday
+if (this.selectedPeriod === 'today') {
+  const now = new Date();
+  const startDate = new Date();
+  startDate.setDate(now.getDate() - 2); // yesterday
+  startDate.setHours(0, 0, 0, 0);
 
-    if (this.selectedPeriod === 'week') {
-      // last 7 days (including today)
-      for (let i = 6; i >= 0; i--) {
-        const dStart = new Date();
-        dStart.setDate(dStart.getDate() - i);
-        dStart.setHours(0,0,0,0);
-        const dEnd = new Date(dStart.getTime() + 24*3600*1000 - 1);
-        buckets.push({ key: dStart.toISOString().split('T')[0], label: dStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: dStart, end: dEnd });
-      }
-      return buckets;
-    }
+  const endDate = new Date();
+  endDate.setHours(23, 59, 59, 999);
 
-    if (this.selectedPeriod === 'month') {
-      // last 30 days (including today)
-      for (let i = 29; i >= 0; i--) {
-        const dStart = new Date();
-        dStart.setDate(dStart.getDate() - i);
-        dStart.setHours(0,0,0,0);
-        const dEnd = new Date(dStart.getTime() + 24*3600*1000 - 1);
-        buckets.push({ key: dStart.toISOString().split('T')[0], label: dStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: dStart, end: dEnd });
-      }
-      return buckets;
-    }
+  for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
+    const key = d.toISOString().split('T')[0];
+    const label = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); // e.g., "Sat, Oct 5"
+    const dayStart = new Date(d);
+    const dayEnd = new Date(d);
+    dayEnd.setHours(23, 59, 59, 999);
+    buckets.push({ key, label, start: dayStart, end: dayEnd });
+  }
 
+  return buckets;
+}
+
+
+    // WEEK — 4 weekly buckets with only first day as label
+if (this.selectedPeriod === 'week') {
+  for (let i = 3; i >= 0; i--) {
+    const weekEnd = new Date();
+    weekEnd.setDate(now.getDate() - (i * 7));
+    weekEnd.setHours(23,59,59,999);
+    const weekStart = new Date(weekEnd.getTime() - (7 * 24 * 3600 * 1000) + 1);
+
+    const key = `${weekStart.toISOString().split('T')[0]}_${weekEnd.toISOString().split('T')[0]}`;
+    const label = weekStart.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); // e.g., "Mon, Oct 6"
+    buckets.push({ key, label, start: weekStart, end: weekEnd });
+  }
+  return buckets;
+}
+
+// MONTH — 4 monthly buckets with month name only
+if (this.selectedPeriod === 'month') {
+  for (let i = 3; i >= 0; i--) {
+    const monthCursor = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const year = monthCursor.getFullYear();
+    const month = monthCursor.getMonth();
+    const monthStart = new Date(year, month, 1, 0,0,0,0);
+    const monthEnd = new Date(year, month + 1, 0, 23,59,59,999); // last day of month
+
+    const key = `${monthStart.getFullYear()}-${String(monthStart.getMonth()+1).padStart(2,'0')}`;
+    const label = monthStart.toLocaleDateString('en-US', { month: 'short' }); // e.g., "Aug"
+    buckets.push({ key, label, start: monthStart, end: monthEnd });
+  }
+  return buckets;
+}
+
+
+
+
+    // CUSTOM — fallback to day-by-day between selected custom dates
     if (this.selectedPeriod === 'custom') {
       const start = this.customStartDate ? new Date(this.customStartDate) : new Date();
       const end = this.customEndDate ? new Date(this.customEndDate) : new Date();
@@ -457,32 +489,26 @@ export class ProgressPage implements OnInit {
       const cur = new Date(start);
       while (cur <= end) {
         const key = cur.toISOString().split('T')[0];
-        buckets.push({ key, label: cur.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), start: new Date(cur), end: new Date(cur.getTime() + 24*3600*1000 - 1) });
+        const label = cur.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        buckets.push({ key, label, start: new Date(cur), end: new Date(cur.getTime() + 24*3600*1000 - 1) });
         cur.setDate(cur.getDate() + 1);
       }
       return buckets;
     }
 
-    // 'all' => produce monthly buckets from earliest session to now
-    // find earliest session date
-    const timestamps = sessions.map(s => (s.timestamp || s.createdAt || Date.now()));
-    const earliest = new Date(Math.min(...timestamps));
-    earliest.setDate(1); earliest.setHours(0,0,0,0);
-    const monthCursor = new Date(earliest);
-    const today = new Date();
-    today.setHours(23,59,59,999);
-    while (monthCursor <= today) {
-      const year = monthCursor.getFullYear();
-      const month = monthCursor.getMonth();
-      const monthStart = new Date(year, month, 1, 0,0,0,0);
-      const monthEnd = new Date(year, month + 1, 1, 0,0,0,0);
-      monthEnd.setMilliseconds(monthEnd.getMilliseconds() - 1);
-      const key = `${monthStart.getFullYear()}-${String(monthStart.getMonth()+1).padStart(2,'0')}`;
-      const label = monthStart.toLocaleString('en-US', { month: 'short', year: 'numeric' });
-      buckets.push({ key, label, start: monthStart, end: monthEnd });
-      monthCursor.setMonth(monthCursor.getMonth() + 1);
+    // Default (fallback): produce last 7 days
+    {
+      for (let i = 6; i >= 0; i--) {
+        const dStart = new Date();
+        dStart.setDate(dStart.getDate() - i);
+        dStart.setHours(0,0,0,0);
+        const dEnd = new Date(dStart.getTime() + 24*3600*1000 - 1);
+        const key = dStart.toISOString().split('T')[0];
+        const label = dStart.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+        buckets.push({ key, label, start: dStart, end: dEnd });
+      }
+      return buckets;
     }
-    return buckets;
   }
 
   /**
@@ -519,12 +545,26 @@ export class ProgressPage implements OnInit {
       this.chart.data.labels = chartData.labels;
       // replace datasets (remove all and push new ones)
       this.chart.data.datasets = chartData.datasets;
+      this.chart.options.scales!.x!.title!.text = this.getXAxisTitle();
       this.chart.update('active');
       console.log('📈 Chart updated for period:', this.selectedPeriod);
     } catch (error) {
       console.error('Error updating chart:', error);
     }
   }
+
+  getXAxisTitle(): string {
+  switch (this.selectedPeriod) {
+    case 'today':
+      return 'Days';
+    case 'week':
+      return 'Weeks';
+    case 'month':
+      return 'Months';
+    default:
+      return '';
+  }
+}
 
   async forceRefresh() {
     console.log('🔄 Force refreshing progress data...');
@@ -638,6 +678,8 @@ export class ProgressPage implements OnInit {
       const sessions = JSON.parse(localStorage.getItem(key) || '[]');
       sessions.push(sessionWithTimestamp);
       localStorage.setItem(key, JSON.stringify(sessions));
+
+      console.log('✅ Game session saved (Firebase + Local Storage)', sessionWithTimestamp);
     } catch (error) {
       console.error('Error saving game session:', error);
       const uid = localStorage.getItem('userId');
@@ -653,17 +695,27 @@ export class ProgressPage implements OnInit {
     let start: Date, end: Date;
     switch (this.selectedPeriod) {
       case 'today':
-        start = new Date(now); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999); break;
+        // last 7 days, show daily detail
+        start = new Date(now); start.setDate(start.getDate() - 6); start.setHours(0,0,0,0);
+        end = new Date(now); end.setHours(23,59,59,999);
+        break;
       case 'week':
-        start = new Date(now); start.setDate(start.getDate() - 6); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999); break;
+        // last 4 weeks (28 days)
+        start = new Date(now); start.setDate(start.getDate() - (7 * 4) + 1); start.setHours(0,0,0,0);
+        end = new Date(now); end.setHours(23,59,59,999);
+        break;
       case 'month':
-        start = new Date(now); start.setDate(start.getDate() - 29); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999); break;
+        // last 4 months (approx 120 days) - use month arithmetic for safety
+        const startMonth = new Date(now.getFullYear(), now.getMonth() - 3, 1);
+        start = new Date(startMonth); start.setHours(0,0,0,0);
+        end = new Date(now); end.setHours(23,59,59,999);
+        break;
       case 'custom':
         start = new Date(this.customStartDate); end = new Date(this.customEndDate); break;
-      case 'all':
-        start = new Date(0); end = new Date(); break;
       default:
-        start = new Date(now); start.setHours(0,0,0,0); end = new Date(now); end.setHours(23,59,59,999);
+        // Fallback to last 7 days
+        start = new Date(now); start.setDate(start.getDate() - 6); start.setHours(0,0,0,0);
+        end = new Date(now); end.setHours(23,59,59,999);
     }
     return { start, end };
   }

@@ -542,7 +542,7 @@ export class AddFlashcardPage implements OnInit {
         existing.push(newCard);
         this.trySaveWithTrim(scopedKey, existing, 1);
 
-        // Also save to Firebase for cross-device sync
+        // Save to Firebase structured userFlashcards
         try {
           await this.firebaseService.createFlashcard({
             type: 'photo',
@@ -552,9 +552,9 @@ export class AddFlashcardPage implements OnInit {
             duration: this.audio ? this.audioDuration : 0,
             category: this.category
           } as any);
-          console.log('✅ Flashcard saved to Firebase successfully');
+          console.log('✅ Flashcard saved to Firebase userFlashcards');
         } catch (err) {
-          console.warn('Failed to save flashcard to Firebase', err);
+          console.warn('Failed to save flashcard to Firebase userFlashcards', err);
         }
 
         // Notify app listeners (same-device realtime)
@@ -584,7 +584,7 @@ export class AddFlashcardPage implements OnInit {
         existingCustom.push(customCard);
         this.trySaveWithTrim(key, existingCustom, 1);
 
-        // Also save to Firebase for cross-device sync
+        // Save to Firebase structured userFlashcards/custom-category
         try {
           await this.firebaseService.createFlashcard({
             type: 'photo',
@@ -592,11 +592,12 @@ export class AddFlashcardPage implements OnInit {
             src: imageSrc!,
             audio: audioSrc || null,
             duration: this.audio ? this.audioDuration : 0,
+            category: 'custom-category',
             categoryId: targetId
           } as any);
-          console.log('✅ Custom flashcard saved to Firebase successfully');
+          console.log('✅ Custom flashcard saved to Firebase userFlashcards');
         } catch (err) {
-          console.warn('Failed to save custom flashcard to Firebase', err);
+          console.warn('Failed to save custom flashcard to Firebase userFlashcards', err);
         }
 
         // Notify app listeners (same-device realtime)

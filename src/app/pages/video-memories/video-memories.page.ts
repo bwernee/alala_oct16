@@ -251,16 +251,23 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
 
     const saved = await this.saveVideoFile(file, (label ?? '').trim() || undefined);
 
-    // Newest first
+    // Try to persist in Firebase userFlashcards/videoMemories (duplicate-safe)
+    try {
+      await this.firebaseService.saveVideoMemory({
+        title: saved.label || saved.id,
+        videoURL: saved.src,
+        poster: undefined
+      });
+    } catch (e: any) {
+      console.warn('Video memory cloud save skipped:', e?.message || e);
+    }
+
+    // Newest first locally
     this.videos.unshift(saved);
     this.prepareProgress();
     this.rebuildDisplay();
-
     this.cdr.detectChanges();
-
-    // jump to the (new) first real item
     setTimeout(() => this.jumpToPage(this.videos.length > 1 ? 1 : 0), 0);
-
     input.value = '';
     await this.persistMetadata();
   }
@@ -492,13 +499,14 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
   private attachVideosSubscription() {
     try {
       this.detachVideosSubscription();
-      this.videosUnsub = this.firebaseService.subscribeToVideos((items: any[]) => {
+      this.videosUnsub = this.firebaseService.subscribeToVideoMemories((items: any[]) => {
         const remote: VideoView[] = (items || []).map((v: any) => ({
           id: v.id,
-          path: (v.storagePath || ''),
-          label: v.label,
+          path: '',
+          label: v.title,
           createdAt: v.createdAt,
-          src: v.downloadURL
+          src: v.videoURL,
+          poster: v.poster
         }));
         const remoteIds = new Set(remote.map(r => r.id));
         const localOnly = this.videos.filter(v => !remoteIds.has(v.id));

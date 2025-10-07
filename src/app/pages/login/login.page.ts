@@ -64,6 +64,18 @@ export class LoginPage {
     }
   }
 
+  async onForgotPassword() {
+    const email = (this.email || '').trim();
+    if (!email) { alert('Enter your email first.'); return; }
+    try {
+      await this.firebaseService.sendPasswordReset(email);
+      alert('Password reset email sent. Check your inbox.');
+    } catch (e: any) {
+      console.error('Password reset failed', e);
+      alert(e?.message || 'Could not send reset email.');
+    }
+  }
+
   goToSignup() {
     this.router.navigate(['/signup']);
   }

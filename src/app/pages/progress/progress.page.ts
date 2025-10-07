@@ -398,14 +398,15 @@ export class ProgressPage implements OnInit {
 
   // Decide whether a session belongs to a category key
   private isSessionInCategory(session: any, catKey: string): boolean {
-    const c = (session.category || '').toString().toLowerCase();
-    if (catKey === 'category-match') {
-      return c === 'category-match' || c === 'categorymatch' || c.includes('category-match') || c.includes('categorymatch');
-    } else {
-      // Accept 'people', 'places', 'objects' or name-that-memory-*
-      return c === catKey || c === `name-that-memory-${catKey}` || c.includes(`name-that-memory`);
-    }
+  const c = (session.category || '').toString().toLowerCase().replace(/\s+/g, '-'); // normalize spaces to dash
+  if (catKey === 'category-match') {
+    return c === 'category-match' || c === 'categorymatch' || c === 'category match';
+  } else {
+    return c === catKey || c === `name-that-memory-${catKey}`;
   }
+}
+
+
 
   /**
    * Build date range buckets based on the selectedPeriod and available sessions.
@@ -656,39 +657,37 @@ if (this.selectedPeriod === 'month') {
 
   // Static method for other pages to save game sessions
   static async saveGameSession(firebaseService: FirebaseService, sessionData: {
-    category: string;
-    totalQuestions: number;
-    correctAnswers: number;
-    skipped: number;
-    totalTime: number;
-    timestamp?: number;
-  }) {
-    try {
-      const sessionWithTimestamp = {
-        ...sessionData,
-        timestamp: sessionData.timestamp || Date.now()
-      };
+  category: string;
+  totalQuestions: number;
+  correctAnswers: number;
+  skipped: number;
+  totalTime: number;
+  timestamp?: number;
+}, progressPageInstance?: ProgressPage) {
+  try {
+    const sessionWithTimestamp = { ...sessionData, timestamp: sessionData.timestamp || Date.now() };
 
-      // Save to Firebase
-      await firebaseService.saveGameSession(sessionWithTimestamp);
-      
-      // Also save to localStorage as backup (per-user key)
-      const uid = localStorage.getItem('userId');
-      const key = uid ? `gameSessions:${uid}` : 'gameSessions';
-      const sessions = JSON.parse(localStorage.getItem(key) || '[]');
-      sessions.push(sessionWithTimestamp);
-      localStorage.setItem(key, JSON.stringify(sessions));
+    // Save to Firebase
+    await firebaseService.saveGameSession(sessionWithTimestamp);
 
-      console.log('✅ Game session saved (Firebase + Local Storage)', sessionWithTimestamp);
-    } catch (error) {
-      console.error('Error saving game session:', error);
-      const uid = localStorage.getItem('userId');
-      const key = uid ? `gameSessions:${uid}` : 'gameSessions';
-      const sessions = JSON.parse(localStorage.getItem(key) || '[]');
-      sessions.push(sessionData);
-      localStorage.setItem(key, JSON.stringify(sessions));
+    // Save to localStorage as backup
+    const uid = localStorage.getItem('userId');
+    const key = uid ? `gameSessions:${uid}` : 'gameSessions';
+    const sessions = JSON.parse(localStorage.getItem(key) || '[]');
+    sessions.push(sessionWithTimestamp);
+    localStorage.setItem(key, JSON.stringify(sessions));
+
+    console.log('✅ Game session saved (Firebase + Local Storage)', sessionWithTimestamp);
+
+    // Auto-refresh progress if instance is passed
+    if (progressPageInstance) {
+      await progressPageInstance.recalculateForCurrentFilter();
     }
+  } catch (error) {
+    console.error('Error saving game session:', error);
   }
+}
+
 
   private getDateRangeFromSessions(sessions: any[]) {
   const now = new Date();

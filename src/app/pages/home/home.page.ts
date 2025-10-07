@@ -260,7 +260,7 @@ export class HomePage implements OnInit, OnDestroy {
     await this.promptExitPatientMode();
   }
 
-  private async promptExitPatientMode() {
+  public async promptExitPatientMode() {
     const alert = await this.alertCtrl.create({
       header: 'Exit Patient Mode',
       message: 'Enter caregiver password to switch back to Standard mode.',

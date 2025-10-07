@@ -388,42 +388,41 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
   }
 
   private async endGame() {
-    // Save session data to Firebase and localStorage
-    const sessionData = {
-      category: 'category-match',
-      totalQuestions: this.totalQuestions,
-      correctAnswers: this.correctAnswers,
-      skipped: this.skipCount,
-      totalTime: 0, // You may want to add time tracking
-      timestamp: Date.now()
-    };
+  const sessionData = {
+    category: 'category-match',
+    totalQuestions: this.totalQuestions,
+    correctAnswers: this.correctAnswers,
+    skipped: this.skipCount,
+    totalTime: 0,
+    timestamp: Date.now()
+  };
 
-    // Save to Firebase using the progress page helper
-    try {
-      await ProgressPage.saveGameSession(this.firebaseService, sessionData);
-      console.log('✅ Category Match session saved to Firebase');
-    } catch (error) {
-      console.error('❌ Error saving Category Match session:', error);
-    }
+  try {
+    // Save to localStorage (backward compatible)
+    const key = 'categoryMatchHistory';
+    const history: any[] = JSON.parse(localStorage.getItem(key) || '[]');
+    history.push(sessionData);
+    localStorage.setItem(key, JSON.stringify(history));
 
-    // Keep the old localStorage format for backward compatibility
-    try {
-      const key = 'categoryMatchHistory';
-      const history: any[] = JSON.parse(localStorage.getItem(key) || '[]');
-      history.push({
-        endedAt: new Date().toISOString(),
-        totalQuestions: this.totalQuestions,
-        correctAnswers: this.correctAnswers,
-        skipCount: this.skipCount,
-        skippedCardIds: this.skippedCardIds,
-        categoriesUsed: this.allCategories
-      });
-      localStorage.setItem(key, JSON.stringify(history));
-    } catch {}
+    // Dispatch a custom event to notify other pages
+    window.dispatchEvent(new CustomEvent('categoryMatchFinished', { detail: sessionData }));
 
-    this.showResult = false;
-    this.showGameComplete = true;
+    console.log('✅ Category Match session saved and event emitted');
+  } catch (error) {
+    console.error('❌ Error saving Category Match session:', error);
   }
+
+  this.showResult = false;
+  this.showGameComplete = true;
+
+  // Save unified session to Firebase and trigger progress refresh
+  try {
+    await ProgressPage.saveGameSession(this.firebaseService, sessionData as any, (window as any).progressPageInstance);
+  } catch (e) {
+    console.warn('Progress save/refresh failed:', e);
+  }
+}
+
 
   finishGame() {
     this.showGameComplete = false;

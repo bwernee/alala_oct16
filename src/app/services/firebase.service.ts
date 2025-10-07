@@ -1,6 +1,6 @@
 // src/app/services/firebase.service.ts
 import { Injectable, inject } from '@angular/core';
-import { Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from '@angular/fire/auth';
+import { Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User, PhoneAuthProvider, linkWithCredential, RecaptchaVerifier, updateProfile } from '@angular/fire/auth';
 import { Firestore, doc, setDoc, getDoc, addDoc, collection, query, where, orderBy, limit, getDocs, updateDoc, deleteDoc, writeBatch } from '@angular/fire/firestore';
 import { onSnapshot, Unsubscribe } from '@firebase/firestore';
 import { Storage, ref, uploadBytes, getDownloadURL, deleteObject } from '@angular/fire/storage';
@@ -125,6 +125,7 @@ export class FirebaseService {
     email: string,
     password: string,
     name?: string,
+    phoneNumber?: string,
     patientInfo?: {
       name: string;
       age?: number;
@@ -160,12 +161,52 @@ export class FirebaseService {
       caregiverInfo: caregiverInfo ? this.sanitizeForFirestore(caregiverInfo) as any : undefined
     };
 
-    await setDoc(doc(this.firestore, 'users', uid), this.sanitizeForFirestore(userData));
+    await setDoc(doc(this.firestore, 'users', uid), this.sanitizeForFirestore({ ...userData, phoneNumber: phoneNumber || null }));
+
+    // Optionally set displayName on Auth profile
+    try { await updateProfile(userCredential.user, { displayName: name || undefined }); } catch {}
 
     // Initialize zeroed progress document so Progress Page shows 0s by default
     await this.initializeUserProgress(uid);
 
     return userCredential.user;
+  }
+
+  /** Begin phone OTP (requires platform-specific reCAPTCHA in web). Returns verificationId. */
+  async startPhoneOTP(phoneNumber: string, containerId = 'recaptcha-container'): Promise<string> {
+    const auth = this.auth as any;
+    const mod = await import('@angular/fire/auth');
+    // Create or reuse invisible reCAPTCHA
+    const verifier = new mod.RecaptchaVerifier(auth, containerId, { size: 'invisible' }) as RecaptchaVerifier;
+    const confirmation = await mod.signInWithPhoneNumber(auth, phoneNumber, verifier as any);
+    return confirmation.verificationId;
+  }
+
+  /** Verify phone OTP and link to current user */
+  async verifyPhoneOTP(verificationId: string, code: string): Promise<void> {
+    const user = this.getCurrentUser();
+    if (!user) throw new Error('User not authenticated');
+    const cred = PhoneAuthProvider.credential(verificationId, code);
+    await linkWithCredential(user, cred as any);
+    // Persist phone on profile doc
+    try {
+      const phoneNumber = (user.phoneNumber || null) as any;
+      await updateDoc(doc(this.firestore, 'users', user.uid), this.sanitizeForFirestore({ phoneNumber }));
+    } catch {}
+  }
+
+  /** Save or update patient details under users/{uid} */
+  async savePatientDetails(details: { name: string; age?: number; relationship?: string; notes?: string; emergencyContact?: string }): Promise<void> {
+    const user = this.getCurrentUser();
+    if (!user) throw new Error('User not authenticated');
+    await setDoc(doc(this.firestore, 'users', user.uid), this.sanitizeForFirestore({ patientInfo: details }), { merge: true });
+  }
+
+  /** Save or update additional user details */
+  async saveAdditionalUserDetails(details: { fullName?: string; phoneNumber?: string; address?: string; secondaryEmail?: string; notes?: string; preferredLanguage?: string }): Promise<void> {
+    const user = this.getCurrentUser();
+    if (!user) throw new Error('User not authenticated');
+    await setDoc(doc(this.firestore, 'users', user.uid), this.sanitizeForFirestore({ additional: details, phoneNumber: details.phoneNumber || undefined }), { merge: true });
   }
 
   /**
@@ -1206,13 +1247,24 @@ export class FirebaseService {
     const cardsSnapshot = await getDocs(cardsQuery);
     cardsSnapshot.docs.forEach(doc => batch.delete(doc.ref));
 
-    // Delete all game sessions
-    const sessionsQuery = query(
-      collection(this.firestore, 'gameSessions'),
-      where('userId', '==', user.uid)
-    );
-    const sessionsSnapshot = await getDocs(sessionsQuery);
-    sessionsSnapshot.docs.forEach(doc => batch.delete(doc.ref));
+    // Delete activities and progress under users/{uid}/activities
+    const acts = await getDocs(collection(this.firestore, 'users', user.uid, 'activities'));
+    for (const a of acts.docs) {
+      const prog = await getDocs(collection(this.firestore, 'users', user.uid, 'activities', a.id, 'progress'));
+      prog.docs.forEach(p => batch.delete(p.ref));
+      batch.delete(a.ref);
+    }
+
+    // Delete videos metadata under users/{uid}/videos
+    const vids = await getDocs(collection(this.firestore, 'users', user.uid, 'videos'));
+    vids.docs.forEach(v => batch.delete(v.ref));
+
+    // Delete structured flashcards under users/{uid}/userFlashcards/*/cards
+    const buckets = ['people','places','objects','custom-category','photo-memories','videoMemories'];
+    for (const b of buckets) {
+      const cards = await getDocs(collection(this.firestore, 'users', user.uid, 'userFlashcards', b, 'cards'));
+      cards.docs.forEach(c => batch.delete(c.ref));
+    }
 
     // Delete user progress (includes Category Match sessions)
     batch.delete(doc(this.firestore, 'users', user.uid, 'userProgress', 'stats'));

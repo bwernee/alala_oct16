@@ -11,6 +11,7 @@ import { FirebaseService } from '../../services/firebase.service';
 export class SignupPage {
   name: string = '';
   email: string = '';
+  phoneNumber: string = '';
   password: string = '';
   confirmPassword: string = '';
   isLoading: boolean = false;
@@ -21,8 +22,8 @@ export class SignupPage {
   ) {}
 
   async signup() {
-    if (!this.name || !this.email || !this.password) {
-      alert('Please fill all fields');
+    if (!this.name || !this.email || !this.password || !this.phoneNumber) {
+      alert('Please fill all fields (name, email, phone, password)');
       return;
     }
 
@@ -39,12 +40,13 @@ export class SignupPage {
     this.isLoading = true;
 
     try {
-      const user = await this.firebaseService.signup(this.email, this.password, this.name);
+      const user = await this.firebaseService.signup(this.email, this.password, this.name, this.phoneNumber);
       
       // Store user session
       const userData = {
         name: this.name,
         email: this.email,
+        phoneNumber: this.phoneNumber,
         createdAt: new Date().toISOString()
       };
       

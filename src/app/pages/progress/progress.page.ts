@@ -126,11 +126,12 @@ export class ProgressPage implements OnInit {
         console.log(`📊 Using ${this.dataSource} (${sessions.length})`);
       }
 
-      // compute stats & chart
-      if (sessions && sessions.length > 0) {
-        this.calculateOverallStats(sessions);
-        this.calculateCategoryStats(sessions);
-        this.loadRecentSessions(sessions);
+      // compute stats & chart (respect current selectedPeriod for the cards/stats)
+      const filtered = this.filterSessionsByPeriod(sessions || []);
+      if (filtered && filtered.length > 0) {
+        this.calculateOverallStats(filtered);
+        this.calculateCategoryStats(filtered);
+        this.loadRecentSessions(filtered);
         this.firebaseService.cacheData('gameSessions', sessions);
       } else {
         // zeroed out if empty
@@ -786,6 +787,10 @@ if (this.selectedPeriod === 'month') {
   }
 
   filterSessionsByPeriod(sessions: any[]) {
+  // All Time: include all sessions
+  if (this.selectedPeriod === 'all') {
+    return sessions.slice();
+  }
   const dateBuckets = this.getDateRangeFromSessions(sessions); // pass sessions!
   if (!dateBuckets || dateBuckets.length === 0) return [];
 

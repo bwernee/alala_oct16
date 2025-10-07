@@ -158,7 +158,10 @@
 
       <div class="pin-status" *ngIf="hasPin">
         <span class="label">Current password:</span>
-        <span class="dots">{{ maskedPin }}</span>
+        <span class="dots">{{ showMasked ? maskedPin : revealedPin }}</span>
+        <ion-button fill="clear" size="small" (click)="toggleMask()" aria-label="Toggle password visibility">
+          <ion-icon [name]="showMasked ? 'eye-outline' : 'eye-off-outline'"></ion-icon>
+        </ion-button>
       </div>
 
       <form (ngSubmit)="savePin()" #pinForm="ngForm" novalidate>

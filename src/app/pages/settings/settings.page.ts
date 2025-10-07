@@ -27,6 +27,8 @@ export class SettingsPage implements OnInit {
   // Caregiver password state
   hasPin = false;
   maskedPin = '—';
+  revealedPin = '';
+  showMasked = true;
 
 
   saving = false;
@@ -302,6 +304,7 @@ export class SettingsPage implements OnInit {
     const savedPin = localStorage.getItem('caregiverPin');
     this.hasPin = !!savedPin;
     this.maskedPin = this.hasPin ? this.makeMask(savedPin!.length) : '—';
+    this.revealedPin = savedPin || '';
   }
 
   makeMask(len: number) {
@@ -375,6 +378,10 @@ export class SettingsPage implements OnInit {
     this.loadPinState();
     await this.toast('Password removed', 'success');
     return true;
+  }
+
+  toggleMask() {
+    this.showMasked = !this.showMasked;
   }
 
   /* ---------- Misc ---------- */

@@ -120,6 +120,30 @@ export class NameThatMemoryPage implements OnInit, OnDestroy {
     this.attachFirebaseFlashcards();
     this.primeFromFirebaseOnce();
     this.openCategoryPicker(); // force a category choice before playing
+    
+    // Listen for photo deletion events to refresh data
+    window.addEventListener('photo-deleted', (e: any) => {
+      console.log('NameThatMemory: Photo deleted event received', e.detail);
+      // Refresh the flashcards data to remove deleted photos
+      this.attachFirebaseFlashcards();
+      this.computeCounts();
+    });
+    
+    // Listen for photo update events to refresh data
+    window.addEventListener('photo-updated', (e: any) => {
+      console.log('NameThatMemory: Photo updated event received', e.detail);
+      // Refresh the flashcards data to reflect updates
+      this.attachFirebaseFlashcards();
+      this.computeCounts();
+    });
+    
+    // Listen for video update events to refresh data
+    window.addEventListener('video-updated', (e: any) => {
+      console.log('NameThatMemory: Video updated event received', e.detail);
+      // Refresh the flashcards data to reflect updates
+      this.attachFirebaseFlashcards();
+      this.computeCounts();
+    });
   }
 
   ionViewWillEnter() {

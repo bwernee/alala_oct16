@@ -98,16 +98,31 @@ export class LoginPage {
       this.isLoading = true;
       const res = await this.qrService.scan();
       const text = (res?.text || '').trim();
-      if (!text) { alert('No QR content detected.'); return; }
+      if (!text) { 
+        alert('No QR content detected.'); 
+        return; 
+      }
       let code = '';
-      try { const obj = JSON.parse(text); code = (obj?.sec || obj?.securityCode || '').toString(); } catch { code = text; }
-      if (!code) { alert('QR did not contain a valid security code.'); return; }
+      try { 
+        const obj = JSON.parse(text); 
+        code = (obj?.sec || obj?.securityCode || '').toString(); 
+      } catch { 
+        code = text; 
+      }
+      if (!code) { 
+        alert('QR did not contain a valid security code.'); 
+        return; 
+      }
       await this.loginWithCode(code);
     } catch (e) {
       console.error('QR scan failed', e);
-      alert('QR scan failed. Please enter the Security Code.');
+      alert('QR scan failed. Please enter the Security Code manually.');
     } finally {
       this.isLoading = false;
+      // Ensure background is restored
+      try {
+        await this.qrService.stopScan();
+      } catch {}
     }
   }
 

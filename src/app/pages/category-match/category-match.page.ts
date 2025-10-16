@@ -105,6 +105,30 @@ export class CategoryMatchPage implements OnInit, OnDestroy {
     this.loadPatientModeFromStorage();
     this.attachFirebaseFlashcards();
     this.primeFromFirebaseOnce();
+    
+    // Listen for photo deletion events to refresh data
+    window.addEventListener('photo-deleted', (e: any) => {
+      console.log('CategoryMatch: Photo deleted event received', e.detail);
+      // Refresh the flashcards data to remove deleted photos
+      this.attachFirebaseFlashcards();
+      this.setupNewRun();
+    });
+    
+    // Listen for photo update events to refresh data
+    window.addEventListener('photo-updated', (e: any) => {
+      console.log('CategoryMatch: Photo updated event received', e.detail);
+      // Refresh the flashcards data to reflect updates
+      this.attachFirebaseFlashcards();
+      this.setupNewRun();
+    });
+    
+    // Listen for video update events to refresh data
+    window.addEventListener('video-updated', (e: any) => {
+      console.log('CategoryMatch: Video updated event received', e.detail);
+      // Refresh the flashcards data to reflect updates
+      this.attachFirebaseFlashcards();
+      this.setupNewRun();
+    });
   }
 
   ngOnDestroy(): void { try { this.gcUnsub?.(); } catch {} }

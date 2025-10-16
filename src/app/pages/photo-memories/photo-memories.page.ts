@@ -67,6 +67,11 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
   selectedCard: UnifiedCard | null = null;
   selectedIndex = -1;
 
+  // Edit functionality
+  isEditing = false;
+  editLabel = '';
+  editCategory = '';
+
   // Audio/timeline
   private audio?: HTMLAudioElement;
   isPlaying = false;
@@ -397,8 +402,14 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
     if (!card) return;
 
     try {
-      // Prefer Firebase deletion using flashcard document id
-      try { await (this as any).firebaseService?.deleteFlashcard(card.id); } catch {}
+      // Delete from Firebase using flashcard document id
+      try { 
+        await this.firebaseService.deleteFlashcard(card.id);
+        console.log('✅ Photo deleted from Firebase:', card.id);
+      } catch (error) {
+        console.error('❌ Failed to delete photo from Firebase:', error);
+        // Continue with local deletion even if Firebase fails
+      }
 
       // Update in-memory list/index
       this.cards.splice(this.idx, 1);
@@ -409,8 +420,22 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
         this.idx = 0;
       }
 
+      // Dispatch global event to notify other pages
+      try {
+        window.dispatchEvent(new CustomEvent('photo-deleted', { 
+          detail: { 
+            cardId: card.id, 
+            label: card.label, 
+            category: card.category 
+          } 
+        }));
+      } catch (error) {
+        console.error('Failed to dispatch photo-deleted event:', error);
+      }
+
       await this.toast('Memory deleted', 'success');
-    } catch {
+    } catch (error) {
+      console.error('Delete failed:', error);
       await this.toast('Delete failed', 'danger');
     }
   }
@@ -430,6 +455,76 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
     this.selectedCard = null;
     this.selectedIndex = -1;
     this.stopAudio();
+    this.cancelEdit();
+  }
+
+  // ===== Edit functionality =====
+  startEdit() {
+    if (!this.selectedCard) return;
+    this.isEditing = true;
+    this.editLabel = this.selectedCard.label || '';
+    this.editCategory = this.selectedCard.category || '';
+  }
+
+  cancelEdit() {
+    this.isEditing = false;
+    this.editLabel = '';
+    this.editCategory = '';
+  }
+
+  async saveEdit() {
+    if (!this.selectedCard || !this.isEditing) return;
+    
+    const newLabel = this.editLabel.trim();
+    const newCategory = this.editCategory.trim();
+    
+    if (!newLabel) {
+      await this.toast('Please enter a label', 'warning');
+      return;
+    }
+
+    try {
+      // Update Firebase
+      try {
+        await this.firebaseService.updateFlashcard(this.selectedCard.id, {
+          label: newLabel,
+          category: newCategory
+        });
+        console.log('✅ Photo updated in Firebase:', this.selectedCard.id);
+      } catch (error) {
+        console.error('❌ Failed to update photo in Firebase:', error);
+        // Continue with local update even if Firebase fails
+      }
+
+      // Update local data
+      this.selectedCard.label = newLabel;
+      this.selectedCard.category = newCategory as any;
+      
+      // Update the card in the main cards array
+      const cardIndex = this.cards.findIndex(c => c.id === this.selectedCard!.id);
+      if (cardIndex >= 0) {
+        this.cards[cardIndex] = { ...this.selectedCard };
+      }
+
+      // Dispatch global event to notify other pages
+      try {
+        window.dispatchEvent(new CustomEvent('photo-updated', { 
+          detail: { 
+            cardId: this.selectedCard.id, 
+            label: newLabel, 
+            category: newCategory 
+          } 
+        }));
+      } catch (error) {
+        console.error('Failed to dispatch photo-updated event:', error);
+      }
+
+      this.cancelEdit();
+      await this.toast('Photo updated successfully', 'success');
+    } catch (error) {
+      console.error('Update failed:', error);
+      await this.toast('Update failed', 'danger');
+    }
   }
 
   async deleteCard(card: UnifiedCard) {
@@ -448,8 +543,14 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
 
   private async performDeleteCard(card: UnifiedCard) {
     try {
-      // Prefer Firebase deletion using flashcard document id
-      try { await (this as any).firebaseService?.deleteFlashcard(card.id); } catch {}
+      // Delete from Firebase using flashcard document id
+      try { 
+        await this.firebaseService.deleteFlashcard(card.id);
+        console.log('✅ Photo deleted from Firebase:', card.id);
+      } catch (error) {
+        console.error('❌ Failed to delete photo from Firebase:', error);
+        // Continue with local deletion even if Firebase fails
+      }
 
       // Update in-memory list
       const cardIndex = this.cards.findIndex(c => c.id === card.id);
@@ -462,8 +563,22 @@ export class PhotoMemoriesPage implements OnInit, OnDestroy {
         this.closeDetailView();
       }
 
+      // Dispatch global event to notify other pages
+      try {
+        window.dispatchEvent(new CustomEvent('photo-deleted', { 
+          detail: { 
+            cardId: card.id, 
+            label: card.label, 
+            category: card.category 
+          } 
+        }));
+      } catch (error) {
+        console.error('Failed to dispatch photo-deleted event:', error);
+      }
+
       await this.toast('Memory deleted', 'success');
-    } catch {
+    } catch (error) {
+      console.error('Delete failed:', error);
       await this.toast('Delete failed', 'danger');
     }
   }

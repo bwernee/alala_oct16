@@ -62,6 +62,20 @@ export class PeoplePage implements OnInit, OnDestroy {
       if (this.peopleCards.length > 0) this.setCard(0);
       this.attachFlashcardsSubscription();
     });
+    
+    // Listen for photo deletion events to refresh data
+    window.addEventListener('photo-deleted', (e: any) => {
+      console.log('People page: Photo deleted event received', e.detail);
+      // Refresh the flashcards data to remove deleted photos
+      this.attachFlashcardsSubscription();
+    });
+    
+    // Listen for photo update events to refresh data
+    window.addEventListener('photo-updated', (e: any) => {
+      console.log('People page: Photo updated event received', e.detail);
+      // Refresh the flashcards data to reflect updates
+      this.attachFlashcardsSubscription();
+    });
   }
 
   // Refresh when returning from Add page
@@ -280,13 +294,23 @@ export class PeoplePage implements OnInit, OnDestroy {
 
   const alert = await this.alertCtrl.create({
     header: 'Delete Person',
-    message: `Remove “${this.currentCard.label || 'this person'}”?`,
+    message: `Remove "${this.currentCard.label || 'this person'}"?`,
     buttons: [
       { text: 'Cancel', role: 'cancel' },
       {
         text: 'Delete',
         role: 'destructive',
-        handler: () => {
+        handler: async () => {
+          try {
+            // Delete from Firebase if the card has an ID
+            if (this.currentCard?.id) {
+              await this.firebaseService.deleteFlashcard(this.currentCard.id);
+            }
+          } catch (error) {
+            console.error('Failed to delete from Firebase:', error);
+            // Continue with local deletion even if Firebase fails
+          }
+
           const idx = this.currentIndex;
           const list = this.getCards();
           list.splice(idx, 1);

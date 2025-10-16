@@ -182,6 +182,71 @@
               </div>
             </div>
 
+            <!-- Edit Section (only in standard/caregiver mode) -->
+            <div class="detail-edit" *ngIf="!isPatientMode">
+              <h3>Edit Memory</h3>
+              
+              <!-- View Mode -->
+              <div *ngIf="!isEditing" class="edit-view">
+                <div class="edit-field">
+                  <label>Label:</label>
+                  <p>{{ selectedCard.label }}</p>
+                </div>
+                <div class="edit-field">
+                  <label>Category:</label>
+                  <p>{{ selectedCard.category }}</p>
+                </div>
+                <ion-button 
+                  fill="outline" 
+                  size="small"
+                  (click)="startEdit()">
+                  <ion-icon name="create" slot="start"></ion-icon>
+                  Edit
+                </ion-button>
+              </div>
+
+              <!-- Edit Mode -->
+              <div *ngIf="isEditing" class="edit-form">
+                <div class="edit-field">
+                  <label>Label:</label>
+                  <ion-input
+                    [(ngModel)]="editLabel"
+                    placeholder="Enter memory label"
+                    name="editLabel">
+                  </ion-input>
+                </div>
+                <div class="edit-field">
+                  <label>Category:</label>
+                  <ion-select
+                    [(ngModel)]="editCategory"
+                    placeholder="Select category"
+                    name="editCategory">
+                    <ion-select-option value="people">People</ion-select-option>
+                    <ion-select-option value="places">Places</ion-select-option>
+                    <ion-select-option value="objects">Objects</ion-select-option>
+                    <ion-select-option value="custom">Custom</ion-select-option>
+                  </ion-select>
+                </div>
+                <div class="edit-buttons">
+                  <ion-button 
+                    fill="outline" 
+                    size="small"
+                    (click)="saveEdit()">
+                    <ion-icon name="checkmark" slot="start"></ion-icon>
+                    Save
+                  </ion-button>
+                  <ion-button 
+                    fill="outline" 
+                    size="small"
+                    color="medium"
+                    (click)="cancelEdit()">
+                    <ion-icon name="close" slot="start"></ion-icon>
+                    Cancel
+                  </ion-button>
+                </div>
+              </div>
+            </div>
+
             <!-- Delete Button (only in standard/caregiver mode) -->
             <div class="detail-actions" *ngIf="!isPatientMode">
               <ion-button 

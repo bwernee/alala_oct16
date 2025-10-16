@@ -55,6 +55,20 @@ export class ObjectsPage implements OnInit, OnDestroy {
 
     // Cross-device realtime: subscribe to flashcards and filter Objects
     this.attachFlashcardsSubscription();
+    
+    // Listen for photo deletion events to refresh data
+    window.addEventListener('photo-deleted', (e: any) => {
+      console.log('Objects page: Photo deleted event received', e.detail);
+      // Refresh the flashcards data to remove deleted photos
+      this.attachFlashcardsSubscription();
+    });
+    
+    // Listen for photo update events to refresh data
+    window.addEventListener('photo-updated', (e: any) => {
+      console.log('Objects page: Photo updated event received', e.detail);
+      // Refresh the flashcards data to reflect updates
+      this.attachFlashcardsSubscription();
+    });
   }
 
   ionViewWillEnter() {
@@ -232,13 +246,23 @@ export class ObjectsPage implements OnInit, OnDestroy {
 
   const alert = await this.alertCtrl.create({
     header: 'Delete Object',
-    message: `Remove “${this.currentCard.label || 'this item'}”?`,
+    message: `Remove "${this.currentCard.label || 'this item'}"?`,
     buttons: [
       { text: 'Cancel', role: 'cancel' },
       {
         text: 'Delete',
         role: 'destructive',
-        handler: () => {
+        handler: async () => {
+          try {
+            // Delete from Firebase if the card has an ID
+            if (this.currentCard?.id) {
+              await this.firebaseService.deleteFlashcard(this.currentCard.id);
+            }
+          } catch (error) {
+            console.error('Failed to delete from Firebase:', error);
+            // Continue with local deletion even if Firebase fails
+          }
+
           const idx = this.currentIndex;
           const list = this.getCards();
           list.splice(idx, 1);

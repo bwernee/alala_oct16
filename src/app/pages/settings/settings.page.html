@@ -125,6 +125,46 @@
               </ion-button>
             </ng-template>
           </div>
+
+          <!-- PHONE NUMBER row -->
+          <div class="field-row" style="display:flex; align-items:center; gap:6px; margin-top:-8px;">
+            <!-- VIEW -->
+            <ng-container *ngIf="!isEditingPhone; else phoneEdit">
+              <div
+                style="flex:1; min-width:0; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;"
+                (click)="beginPhoneEdit()"
+                role="button"
+                tabindex="0"
+                aria-label="Edit phone number"
+                title="Tap to edit phone number">
+                {{ userData.phoneNumber || 'Tap to add your phone number' }}
+              </div>
+              <ion-button fill="clear" size="small" (click)="beginPhoneEdit()" aria-label="Edit phone number">
+                <ion-icon name="create-outline"></ion-icon>
+              </ion-button>
+            </ng-container>
+
+            <!-- EDIT -->
+            <ng-template #phoneEdit>
+              <div style="flex:1; min-width:0;">
+                <ion-input
+                  [(ngModel)]="phoneDraft"
+                  name="phoneDraft"
+                  type="tel"
+                  placeholder="Enter phone number"
+                  [autofocus]="true"
+                  (keydown.enter)="savePhone()"
+                  (keydown.escape)="cancelPhoneEdit()">
+                </ion-input>
+              </div>
+              <ion-button fill="clear" size="small" (click)="savePhone()" aria-label="Save phone number">
+                <ion-icon name="checkmark-outline"></ion-icon>
+              </ion-button>
+              <ion-button fill="clear" size="small" (click)="cancelPhoneEdit()" aria-label="Cancel phone edit">
+                <ion-icon name="close-outline"></ion-icon>
+              </ion-button>
+            </ng-template>
+          </div>
         </div>
       </div>
 
@@ -366,6 +406,14 @@
           <ion-label>
             <h3>Logout</h3>
             <p>Sign out of your account</p>
+          </ion-label>
+        </ion-item>
+
+        <ion-item button (click)="promptDeleteAccount()">
+          <ion-icon name="trash-outline" slot="start" color="danger"></ion-icon>
+          <ion-label>
+            <h3>Delete Account</h3>
+            <p>Permanently remove your account and all data</p>
           </ion-label>
         </ion-item>
       </ion-list>

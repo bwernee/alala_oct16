@@ -1,6 +1,6 @@
 // src/app/services/firebase.service.ts
 import { Injectable, inject } from '@angular/core';
-import { Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User, PhoneAuthProvider, linkWithCredential, RecaptchaVerifier, updateProfile } from '@angular/fire/auth';
+import { Auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from '@angular/fire/auth';
 import { Firestore, doc, setDoc, getDoc, addDoc, collection, query, where, orderBy, limit, getDocs, updateDoc, deleteDoc, writeBatch } from '@angular/fire/firestore';
 import { onSnapshot, Unsubscribe } from '@firebase/firestore';
 import { Storage, ref, uploadBytes, getDownloadURL, deleteObject } from '@angular/fire/storage';
@@ -10,6 +10,7 @@ interface UserData {
   email: string;
   createdAt: string;
   name?: string;
+  phoneNumber?: string;
   photo?: string;
   lastLoginAt?: string;
   role?: 'patient' | 'caregiver' | 'standard';
@@ -154,6 +155,7 @@ export class FirebaseService {
       email: email,
       createdAt: new Date().toISOString(),
       ...(name && { name }),
+      ...(phoneNumber && { phoneNumber }),
       role: 'standard',
       securityCode,
       // Store provided profiles; avoid undefined writes
@@ -161,52 +163,12 @@ export class FirebaseService {
       caregiverInfo: caregiverInfo ? this.sanitizeForFirestore(caregiverInfo) as any : undefined
     };
 
-    await setDoc(doc(this.firestore, 'users', uid), this.sanitizeForFirestore({ ...userData, phoneNumber: phoneNumber || null }));
-
-    // Optionally set displayName on Auth profile
-    try { await updateProfile(userCredential.user, { displayName: name || undefined }); } catch {}
+    await setDoc(doc(this.firestore, 'users', uid), this.sanitizeForFirestore(userData));
 
     // Initialize zeroed progress document so Progress Page shows 0s by default
     await this.initializeUserProgress(uid);
 
     return userCredential.user;
-  }
-
-  /** Begin phone OTP (requires platform-specific reCAPTCHA in web). Returns verificationId. */
-  async startPhoneOTP(phoneNumber: string, containerId = 'recaptcha-container'): Promise<string> {
-    const auth = this.auth as any;
-    const mod = await import('@angular/fire/auth');
-    // Create or reuse invisible reCAPTCHA
-    const verifier = new mod.RecaptchaVerifier(auth, containerId, { size: 'invisible' }) as RecaptchaVerifier;
-    const confirmation = await mod.signInWithPhoneNumber(auth, phoneNumber, verifier as any);
-    return confirmation.verificationId;
-  }
-
-  /** Verify phone OTP and link to current user */
-  async verifyPhoneOTP(verificationId: string, code: string): Promise<void> {
-    const user = this.getCurrentUser();
-    if (!user) throw new Error('User not authenticated');
-    const cred = PhoneAuthProvider.credential(verificationId, code);
-    await linkWithCredential(user, cred as any);
-    // Persist phone on profile doc
-    try {
-      const phoneNumber = (user.phoneNumber || null) as any;
-      await updateDoc(doc(this.firestore, 'users', user.uid), this.sanitizeForFirestore({ phoneNumber }));
-    } catch {}
-  }
-
-  /** Save or update patient details under users/{uid} */
-  async savePatientDetails(details: { name: string; age?: number; relationship?: string; notes?: string; emergencyContact?: string }): Promise<void> {
-    const user = this.getCurrentUser();
-    if (!user) throw new Error('User not authenticated');
-    await setDoc(doc(this.firestore, 'users', user.uid), this.sanitizeForFirestore({ patientInfo: details }), { merge: true });
-  }
-
-  /** Save or update additional user details */
-  async saveAdditionalUserDetails(details: { fullName?: string; phoneNumber?: string; address?: string; secondaryEmail?: string; notes?: string; preferredLanguage?: string }): Promise<void> {
-    const user = this.getCurrentUser();
-    if (!user) throw new Error('User not authenticated');
-    await setDoc(doc(this.firestore, 'users', user.uid), this.sanitizeForFirestore({ additional: details, phoneNumber: details.phoneNumber || undefined }), { merge: true });
   }
 
   /**
@@ -476,6 +438,9 @@ export class FirebaseService {
    * Update user role and profile information
    */
   async updateUserProfile(profileData: {
+    name?: string;
+    email?: string;
+    phoneNumber?: string;
     role?: 'patient' | 'caregiver' | 'standard';
     patientInfo?: {
       name: string;
@@ -613,7 +578,46 @@ export class FirebaseService {
   async updateFlashcard(cardId: string, updates: Partial<Record<string, any>>): Promise<void> {
     const user = this.getCurrentUser();
     if (!user) throw new Error('User not authenticated');
-    await updateDoc(doc(this.firestore, 'users', user.uid, 'flashcards', cardId), this.sanitizeForFirestore(updates));
+    
+    // Try to find the flashcard in structured collections first
+    const categories = ['people', 'places', 'objects', 'custom-category', 'photo-memories'];
+    let updated = false;
+
+    // Prefer to check existence so we don't silently fail when updateDoc would throw
+    for (const category of categories) {
+      const docRef = doc(this.firestore, 'users', user.uid, 'userFlashcards', category, 'cards', cardId);
+      try {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          await updateDoc(docRef, this.sanitizeForFirestore(updates));
+        } else {
+          // If the document doesn't exist, perform an upsert (merge) so UI changes are reflected
+          await setDoc(docRef, this.sanitizeForFirestore(updates), { merge: true } as any);
+        }
+        updated = true;
+        break;
+      } catch (error) {
+        // Log and continue to next category
+        console.warn(`updateFlashcard: failed for category ${category}:`, error);
+        continue;
+      }
+    }
+
+    // Fallback to legacy flat structure (same behavior: update if exists, otherwise upsert)
+    if (!updated) {
+      const docRef = doc(this.firestore, 'users', user.uid, 'flashcards', cardId);
+      try {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          await updateDoc(docRef, this.sanitizeForFirestore(updates));
+        } else {
+          await setDoc(docRef, this.sanitizeForFirestore(updates), { merge: true } as any);
+        }
+      } catch (error) {
+        console.error('updateFlashcard fallback failed:', error);
+        throw error;
+      }
+    }
   }
 
   /** Delete a flashcard and cascade-remove related activity/progress docs */
@@ -622,9 +626,40 @@ export class FirebaseService {
     if (!user) throw new Error('User not authenticated');
 
     const batch = writeBatch(this.firestore);
+    const categories = ['people', 'places', 'objects', 'custom-category', 'photo-memories'];
+    let deleted = false;
+    let batchHasOps = false;
 
-    // Delete the flashcard itself
-    batch.delete(doc(this.firestore, 'users', user.uid, 'flashcards', cardId));
+    // Try to find the document in structured collections and delete the first match
+    for (const category of categories) {
+      const docRef = doc(this.firestore, 'users', user.uid, 'userFlashcards', category, 'cards', cardId);
+      try {
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          batch.delete(docRef);
+          deleted = true;
+          batchHasOps = true;
+          break;
+        }
+      } catch (error) {
+        console.warn(`deleteFlashcard: error checking category ${category}:`, error);
+        continue;
+      }
+    }
+
+    // Fallback to legacy flat structure if not found
+    if (!deleted) {
+      const legacyRef = doc(this.firestore, 'users', user.uid, 'flashcards', cardId);
+      try {
+        const legacySnap = await getDoc(legacyRef);
+        if (legacySnap.exists()) {
+          batch.delete(legacyRef);
+          batchHasOps = true;
+        }
+      } catch (error) {
+        console.warn('deleteFlashcard: legacy check failed:', error);
+      }
+    }
 
     // Delete any activities referencing this card (and their progress subcollections)
     const actsQ = query(collection(this.firestore, 'users', user.uid, 'activities'), where('cardId', '==', cardId));
@@ -632,12 +667,18 @@ export class FirebaseService {
     for (const a of actsSnap.docs) {
       // Delete progress subcollection entries
       const progSnap = await getDocs(collection(this.firestore, 'users', user.uid, 'activities', a.id, 'progress'));
-      progSnap.docs.forEach(p => batch.delete(p.ref));
+      progSnap.docs.forEach(p => { batch.delete(p.ref); batchHasOps = true; });
       // Delete the activity doc
       batch.delete(a.ref);
+      batchHasOps = true;
     }
 
-    await batch.commit();
+    if (batchHasOps) {
+      await batch.commit();
+    } else {
+      // Nothing to delete; still notify so UI can react if needed
+      console.info('deleteFlashcard: no matching documents found to delete for', cardId);
+    }
 
     // Notify UI to refresh cross-views (same-device event)
     try { window.dispatchEvent(new CustomEvent('flashcard-deleted', { detail: { cardId } })); } catch {}
@@ -711,6 +752,13 @@ export class FirebaseService {
     await deleteDoc(docRef);
   }
 
+  async updateUserVideo(videoId: string, updates: { label?: string }): Promise<void> {
+    const user = this.getCurrentUser();
+    if (!user) throw new Error('User not authenticated');
+    const docRef = doc(this.firestore, 'users', user.uid, 'videos', videoId);
+    await updateDoc(docRef, this.sanitizeForFirestore(updates));
+  }
+
   // ===== VIDEO MEMORIES inside userFlashcards =====
   /** Save a video memory under users/{uid}/userFlashcards/videoMemories/cards with duplicate prevention */
   async saveVideoMemory(input: { title: string; videoURL: string; poster?: string | null }): Promise<string> {
@@ -755,6 +803,94 @@ export class FirebaseService {
       const list = snap.docs.map(d => d.data() as any).map(v => ({ id: v.id, title: v.title, videoURL: v.videoURL, poster: v.poster || undefined, createdAt: v.createdAt }));
       onChange(list);
     });
+  }
+
+  // ===== GLOBAL SYNCHRONIZATION =====
+  
+  /** Global event dispatcher for cross-page synchronization */
+  private dispatchGlobalEvent(eventType: string, data: any) {
+    try {
+      window.dispatchEvent(new CustomEvent(eventType, { detail: data }));
+    } catch (error) {
+      console.error('Failed to dispatch global event:', error);
+    }
+  }
+
+  /** Subscribe to global data changes across all collections */
+  subscribeToGlobalDataChanges(onChange: (data: {
+    flashcards: any[];
+    videos: any[];
+    videoMemories: any[];
+    gameSessions: any[];
+  }) => void): Unsubscribe {
+    const user = this.getCurrentUser();
+    if (!user) throw new Error('User not authenticated');
+
+    const unsubs: Unsubscribe[] = [];
+    const latestData = {
+      flashcards: [] as any[],
+      videos: [] as any[],
+      videoMemories: [] as any[],
+      gameSessions: [] as any[]
+    };
+
+    const emit = () => {
+      onChange({ ...latestData });
+    };
+
+    // Subscribe to flashcards
+    try {
+      const flashcardsUnsub = this.subscribeToFlashcards((cards) => {
+        latestData.flashcards = cards;
+        emit();
+      });
+      unsubs.push(flashcardsUnsub);
+    } catch (error) {
+      console.error('Failed to subscribe to flashcards:', error);
+    }
+
+    // Subscribe to videos
+    try {
+      const videosUnsub = this.subscribeToVideos((videos) => {
+        latestData.videos = videos;
+        emit();
+      });
+      unsubs.push(videosUnsub);
+    } catch (error) {
+      console.error('Failed to subscribe to videos:', error);
+    }
+
+    // Subscribe to video memories
+    try {
+      const videoMemoriesUnsub = this.subscribeToVideoMemories((videoMemories) => {
+        latestData.videoMemories = videoMemories;
+        emit();
+      });
+      unsubs.push(videoMemoriesUnsub);
+    } catch (error) {
+      console.error('Failed to subscribe to video memories:', error);
+    }
+
+    // Subscribe to game sessions
+    try {
+      const gameSessionsUnsub = this.subscribeToGameSessions((sessions) => {
+        latestData.gameSessions = sessions;
+        emit();
+      });
+      unsubs.push(gameSessionsUnsub);
+    } catch (error) {
+      console.error('Failed to subscribe to game sessions:', error);
+    }
+
+    return () => {
+      unsubs.forEach(unsub => {
+        try {
+          unsub();
+        } catch (error) {
+          console.error('Failed to unsubscribe:', error);
+        }
+      });
+    };
   }
 
   // ===== SECURITY CODE LOOKUP =====
@@ -1247,24 +1383,13 @@ export class FirebaseService {
     const cardsSnapshot = await getDocs(cardsQuery);
     cardsSnapshot.docs.forEach(doc => batch.delete(doc.ref));
 
-    // Delete activities and progress under users/{uid}/activities
-    const acts = await getDocs(collection(this.firestore, 'users', user.uid, 'activities'));
-    for (const a of acts.docs) {
-      const prog = await getDocs(collection(this.firestore, 'users', user.uid, 'activities', a.id, 'progress'));
-      prog.docs.forEach(p => batch.delete(p.ref));
-      batch.delete(a.ref);
-    }
-
-    // Delete videos metadata under users/{uid}/videos
-    const vids = await getDocs(collection(this.firestore, 'users', user.uid, 'videos'));
-    vids.docs.forEach(v => batch.delete(v.ref));
-
-    // Delete structured flashcards under users/{uid}/userFlashcards/*/cards
-    const buckets = ['people','places','objects','custom-category','photo-memories','videoMemories'];
-    for (const b of buckets) {
-      const cards = await getDocs(collection(this.firestore, 'users', user.uid, 'userFlashcards', b, 'cards'));
-      cards.docs.forEach(c => batch.delete(c.ref));
-    }
+    // Delete all game sessions
+    const sessionsQuery = query(
+      collection(this.firestore, 'gameSessions'),
+      where('userId', '==', user.uid)
+    );
+    const sessionsSnapshot = await getDocs(sessionsQuery);
+    sessionsSnapshot.docs.forEach(doc => batch.delete(doc.ref));
 
     // Delete user progress (includes Category Match sessions)
     batch.delete(doc(this.firestore, 'users', user.uid, 'userProgress', 'stats'));

@@ -1,5 +1,6 @@
-import { Component, OnInit, ViewChild, ElementRef } from '@angular/core';
+import { Component, OnInit, ViewChild, ElementRef, OnDestroy } from '@angular/core';
 import { FirebaseService } from '../../services/firebase.service';
+import type { Unsubscribe } from '@firebase/firestore';
 
 @Component({
   selector: 'app-progress',
@@ -7,7 +8,7 @@ import { FirebaseService } from '../../services/firebase.service';
   styleUrls: ['./progress.page.scss'],
   standalone: false
 })
-export class ProgressPage implements OnInit {
+export class ProgressPage implements OnInit, OnDestroy {
   @ViewChild('accuracyChart', { static: false }) accuracyChart!: ElementRef;
 
   selectedPeriod: string = 'today';
@@ -41,6 +42,9 @@ export class ProgressPage implements OnInit {
   insights: any[] = [];
   hasDataForPeriod: boolean = false;
 
+  // Firebase real-time subscription
+  private progressUnsub?: Unsubscribe;
+
   constructor(private firebaseService: FirebaseService) {}
 
   async ngOnInit() {
@@ -64,6 +68,12 @@ export class ProgressPage implements OnInit {
       }
       this.subscribeToGameSessions();
     });
+  }
+
+  ngOnDestroy() {
+    try {
+      this.progressUnsub?.();
+    } catch {}
   }
 
   async loadChartJS() {

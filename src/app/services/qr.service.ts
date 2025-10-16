@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { BarcodeScanner } from '@capacitor-community/barcode-scanner';
 
 interface ScanResult {
   text: string;
@@ -10,20 +11,43 @@ interface ScanResult {
 export class QrService {
   constructor() { }
 
-  /** Try scanning using available runtime plugins; fallback to prompt paste */
+  /** Scan QR code using Capacitor Barcode Scanner */
   async scan(): Promise<ScanResult> {
-    const anyWin: any = window as any;
-    const plugin = anyWin?.Capacitor?.Plugins?.BarcodeScanner || anyWin?.BarcodeScanner;
-    if (plugin && typeof plugin.scan === 'function') {
-      try {
-        const res = await plugin.scan();
-        const text: string = (res?.barcodes?.[0]?.rawValue) || res?.content || res?.text || '';
-        return { text: text || '' };
-      } catch {
-        // continue to fallback
+    try {
+      // Check if camera permission is granted
+      const permission = await BarcodeScanner.checkPermission({ force: true });
+      
+      if (permission.granted) {
+        // Hide background content to show camera
+        await BarcodeScanner.hideBackground();
+        
+        // Start scanning
+        const result = await BarcodeScanner.startScan();
+        
+        if (result.hasContent) {
+          return { text: result.content || '' };
+        } else {
+          throw new Error('No QR code content detected');
+        }
+      } else {
+        throw new Error('Camera permission not granted');
       }
+    } catch (error) {
+      console.error('QR scan error:', error);
+      
+      // Fallback to manual input
+      const manualInput = prompt('Camera not available. Please enter the security code manually:') || '';
+      return { text: manualInput };
     }
-    const pasted = prompt('Scanner unavailable. Paste QR text or security code:') || '';
-    return { text: pasted };
+  }
+
+  /** Stop scanning and show background again */
+  async stopScan(): Promise<void> {
+    try {
+      await BarcodeScanner.stopScan();
+      await BarcodeScanner.showBackground();
+    } catch (error) {
+      console.error('Error stopping scan:', error);
+    }
   }
 }

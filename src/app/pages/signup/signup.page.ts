@@ -22,8 +22,8 @@ export class SignupPage {
   ) {}
 
   async signup() {
-    if (!this.name || !this.email || !this.password || !this.phoneNumber) {
-      alert('Please fill all fields (name, email, phone, password)');
+    if (!this.name || !this.email || !this.phoneNumber || !this.password) {
+      alert('Please fill all fields');
       return;
     }
 
@@ -34,6 +34,13 @@ export class SignupPage {
 
     if (this.password.length < 6) {
       alert('Password must be at least 6 characters');
+      return;
+    }
+
+    // Basic phone number validation - accept any numeric input
+    const phoneDigits = this.phoneNumber.replace(/[\s\-\(\)\+]/g, '');
+    if (!phoneDigits || !/^\d+$/.test(phoneDigits)) {
+      alert('Please enter a valid phone number (numbers only)');
       return;
     }
 

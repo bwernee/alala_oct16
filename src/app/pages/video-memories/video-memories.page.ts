@@ -290,6 +290,34 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
     if (this.editingIndex !== realIdx) return;
     const newLabel = (this.editLabel || '').trim();
     this.videos[realIdx].label = newLabel || undefined;
+    
+    // Update Firebase if this is a Firebase video memory
+    try {
+      const video = this.videos[realIdx];
+      if (video.src && video.src.startsWith('http')) {
+        // This is a Firebase video memory, update it in Firebase
+        await this.firebaseService.updateUserVideo(video.id, { label: newLabel });
+        console.log('✅ Video updated in Firebase:', video.id);
+      }
+    } catch (error) {
+      console.error('❌ Failed to update video in Firebase:', error);
+      // Continue with local update even if Firebase fails
+    }
+
+    // Dispatch global event to notify other pages
+    try {
+      const video = this.videos[realIdx];
+      window.dispatchEvent(new CustomEvent('video-updated', { 
+        detail: { 
+          videoId: video.id, 
+          label: newLabel,
+          src: video.src
+        } 
+      }));
+    } catch (error) {
+      console.error('Failed to dispatch video-updated event:', error);
+    }
+    
     this.editingIndex = null;
     this.editLabel = '';
     await this.persistMetadata();
@@ -483,8 +511,11 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
       const detail: any = (e as any).detail;
       if (!detail || !detail.meta || !detail.src) { this.restoreFromStorage(); return; }
       const newVid: VideoView = { id: detail.meta.id, path: detail.meta.path, label: detail.meta.label, createdAt: detail.meta.createdAt, poster: detail.meta.poster, src: detail.src };
-      // Avoid duplicates
-      if (this.videos.some(v => v.id === newVid.id)) return;
+      
+      // Enhanced deduplication: check by video src/URL, not just ID
+      const videoKey = newVid.src || newVid.id;
+      if (this.videos.some(v => (v.src || v.id) === videoKey)) return;
+      
       this.videos.unshift(newVid);
       this.displayVideos = this.makeLoopDisplay(this.videos);
       this.progress.unshift({ current: 0, duration: 0 });
@@ -508,9 +539,24 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
           src: v.videoURL,
           poster: v.poster
         }));
-        const remoteIds = new Set(remote.map(r => r.id));
-        const localOnly = this.videos.filter(v => !remoteIds.has(v.id));
-        this.videos = [...remote, ...localOnly].sort((a, b) => b.createdAt - a.createdAt);
+        
+        // Enhanced deduplication: merge remote and local videos, removing duplicates by video URL/src
+        const allVideos = [...remote, ...this.videos];
+        const seenUrls = new Set<string>();
+        const uniqueVideos: VideoView[] = [];
+        
+        // Process videos in order of creation (newest first)
+        allVideos.sort((a, b) => b.createdAt - a.createdAt);
+        
+        for (const video of allVideos) {
+          const videoKey = video.src || video.id; // Use src as primary key, fallback to id
+          if (!seenUrls.has(videoKey)) {
+            seenUrls.add(videoKey);
+            uniqueVideos.push(video);
+          }
+        }
+        
+        this.videos = uniqueVideos;
         this.rebuildDisplay();
         this.prepareProgress();
         this.cdr.detectChanges();
@@ -638,7 +684,21 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
       // Remove file from filesystem
       try { 
         await Filesystem.deleteFile({ path: video.path, directory: Directory.Data }); 
-      } catch {}
+      } catch (error) {
+        console.error('Failed to delete local file:', error);
+      }
+
+      // Delete from Firebase if it's a Firebase video memory
+      try {
+        // Check if this is a Firebase video memory (has videoURL instead of local path)
+        if (video.src && video.src.startsWith('http')) {
+          // This is a Firebase video memory, delete it from Firebase
+          await this.firebaseService.deleteUserVideo(video.id);
+          console.log('✅ Video deleted from Firebase:', video.id);
+        }
+      } catch (error) {
+        console.error('❌ Failed to delete video from Firebase:', error);
+      }
 
       // Update local arrays
       this.videos.splice(index, 1);
@@ -648,6 +708,19 @@ export class VideoMemoriesPage implements OnInit, AfterViewInit, OnDestroy {
       // Close detail view if this was the selected video
       if (this.selectedVideo && this.selectedVideo.id === video.id) {
         this.closeDetailView();
+      }
+
+      // Dispatch global event to notify other pages
+      try {
+        window.dispatchEvent(new CustomEvent('video-deleted', { 
+          detail: { 
+            videoId: video.id, 
+            label: video.label,
+            src: video.src
+          } 
+        }));
+      } catch (error) {
+        console.error('Failed to dispatch video-deleted event:', error);
       }
 
       // Persist changes

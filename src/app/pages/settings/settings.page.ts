@@ -42,10 +42,13 @@ export class SettingsPage implements OnInit {
   // Inline edit states
   isEditingName = false;
   isEditingEmail = false;
+  isEditingPhone = false;
   nameDraft = '';
   emailDraft = '';
+  phoneDraft = '';
   savingName = false;
   savingEmail = false;
+  savingPhone = false;
 
   // Photo inputs
   @ViewChild('cameraInput') cameraInput!: ElementRef<HTMLInputElement>;
@@ -251,6 +254,17 @@ export class SettingsPage implements OnInit {
 
     const name = (this.nameDraft || '').trim();
     this.userData = { ...(this.userData || {}), name };
+    
+    // Update Firebase
+    try {
+      const user = this.firebaseService.getCurrentUser();
+      if (user) {
+        await this.firebaseService.updateUserProfile({ name });
+      }
+    } catch (error) {
+      console.error('Failed to update name in Firebase:', error);
+    }
+    
     localStorage.setItem('userData', JSON.stringify(this.userData));
     window.dispatchEvent(new CustomEvent('user-profile-updated'));
     await this.generateQRData();
@@ -284,6 +298,17 @@ export class SettingsPage implements OnInit {
 
     this.savingEmail = true;
     this.userData = { ...(this.userData || {}), email };
+    
+    // Update Firebase
+    try {
+      const user = this.firebaseService.getCurrentUser();
+      if (user) {
+        await this.firebaseService.updateUserProfile({ email });
+      }
+    } catch (error) {
+      console.error('Failed to update email in Firebase:', error);
+    }
+    
     localStorage.setItem('userData', JSON.stringify(this.userData));
     window.dispatchEvent(new CustomEvent('user-profile-updated'));
     await this.generateQRData();
@@ -296,6 +321,52 @@ export class SettingsPage implements OnInit {
     this.isEditingEmail = false;
     this.savingEmail = false;
     this.emailDraft = '';
+  }
+
+  /* ---------- Inline Phone edit ---------- */
+
+  beginPhoneEdit() {
+    if (this.isEditingPhone) return;
+    this.phoneDraft = (this.userData.phoneNumber || '').trim();
+    this.isEditingPhone = true;
+  }
+
+  async savePhone() {
+    if (!this.isEditingPhone || this.savingPhone) return;
+    const phone = (this.phoneDraft || '').trim();
+
+    // Basic phone number validation - accept any numeric input
+    const phoneDigits = phone.replace(/[\s\-\(\)\+]/g, '');
+    if (phone && !/^\d+$/.test(phoneDigits)) {
+      await this.toast('Please enter a valid phone number (numbers only)', 'warning');
+      return;
+    }
+
+    this.savingPhone = true;
+    this.userData = { ...(this.userData || {}), phoneNumber: phone };
+    
+    // Update Firebase
+    try {
+      const user = this.firebaseService.getCurrentUser();
+      if (user) {
+        await this.firebaseService.updateUserProfile({ phoneNumber: phone });
+      }
+    } catch (error) {
+      console.error('Failed to update phone number in Firebase:', error);
+    }
+    
+    localStorage.setItem('userData', JSON.stringify(this.userData));
+    window.dispatchEvent(new CustomEvent('user-profile-updated'));
+    await this.generateQRData();
+    this.isEditingPhone = false;
+    this.savingPhone = false;
+    await this.toast('Phone number updated', 'success');
+  }
+
+  cancelPhoneEdit() {
+    this.isEditingPhone = false;
+    this.savingPhone = false;
+    this.phoneDraft = '';
   }
 
   /* ---------- Caregiver PIN ---------- */
@@ -392,6 +463,59 @@ export class SettingsPage implements OnInit {
     localStorage.removeItem('userLoggedIn');
     localStorage.removeItem('userEmail');
     this.router.navigate(['/login']);
+  }
+
+  async promptDeleteAccount() {
+    const alert = await this.alertCtrl.create({
+      header: 'Delete Account',
+      message: 'Are you sure you want to permanently delete your account? This action cannot be undone and will remove all your data.',
+      inputs: [
+        {
+          name: 'confirmText',
+          type: 'text',
+          placeholder: 'Type "DELETE" to confirm',
+          attributes: {
+            maxlength: 6
+          }
+        }
+      ],
+      buttons: [
+        { text: 'Cancel', role: 'cancel' },
+        {
+          text: 'Delete Account',
+          role: 'destructive',
+          handler: (data) => {
+            if (data?.confirmText === 'DELETE') {
+              this.deleteAccount();
+              return true;
+            } else {
+              this.toast('Please type "DELETE" to confirm', 'warning');
+              return false;
+            }
+          }
+        }
+      ],
+      backdropDismiss: false
+    });
+    await alert.present();
+  }
+
+  async deleteAccount() {
+    try {
+      // Clear all user data from Firebase
+      await this.firebaseService.clearAllUserData();
+      
+      // Clear local storage
+      localStorage.clear();
+      
+      // Navigate to login
+      this.router.navigate(['/login']);
+      
+      await this.toast('Account deleted successfully', 'success');
+    } catch (error) {
+      console.error('Failed to delete account:', error);
+      await this.toast('Failed to delete account. Please try again.', 'danger');
+    }
   }
 
   async clearAllData() {
